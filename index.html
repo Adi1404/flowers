@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0b0807">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="A small garden, kept for one person.">
+<title>a flower, daily</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="flowers">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500&family=Hind+Vadodara:wght@400&family=JetBrains+Mono:wght@400;700&family=Kalam:wght@400&display=swap">
+<link rel="stylesheet" href="assets/css/main.css">
+<script type="module" src="assets/js/main.js"></script>
+</head>
+<body class="booting">
+<canvas id="atmos" class="atmos" aria-hidden="true"></canvas>
+<div class="rays" aria-hidden="true"></div>
+<div class="streaks" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="grain" aria-hidden="true"></div>
+
+<!-- first visit on a device: the secret question -->
+<section id="lock" class="screen lock" hidden aria-labelledby="lockQ">
+  <canvas id="bud" class="bud" width="120" height="160" aria-hidden="true"></canvas>
+  <p class="eyebrow">a small garden, kept for one person</p>
+  <h1 id="lockQ" class="lock-q">…</h1>
+  <form id="lockForm" class="lock-form" autocomplete="off">
+    <label class="sr" for="lockA">your answer</label>
+    <input id="lockA" name="answer" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="only you would know" required>
+    <button type="submit" class="lock-go" aria-label="open the garden"><span aria-hidden="true">→</span></button>
+  </form>
+  <p id="lockHint" class="lock-hint" hidden></p>
+  <p id="lockMsg" class="lock-msg" aria-live="polite"></p>
+</section>
+
+<!-- before day one -->
+<section id="wait" class="screen wait" hidden>
+  <canvas id="budWait" class="bud" width="120" height="160" aria-hidden="true"></canvas>
+  <p class="eyebrow">almost</p>
+  <h1 class="wait-title">Your garden opens on <em id="waitDate">…</em></h1>
+  <p class="wait-count" id="waitCount">…</p>
+  <p class="wait-sub">Come back then. Something is growing.</p>
+</section>
+
+<!-- today's flower -->
+<main id="today" class="screen today" hidden>
+  <header class="topbar">
+    <p class="dayno">day <b id="dayNo">1</b></p>
+    <p class="dateline" id="dateLine">…</p>
+    <button class="chip" id="toGarden" type="button">garden</button>
+  </header>
+
+  <div class="layout">
+    <figure class="frame" id="frame" aria-label="today's flower">
+      <canvas id="glyphCv" class="cv cv-glyph" aria-hidden="true"></canvas>
+      <canvas id="silkGlow" class="cv cv-glow" aria-hidden="true"></canvas>
+      <canvas id="silkCv" class="cv cv-silk" aria-hidden="true"></canvas>
+      <canvas id="petalCv" class="cv cv-petals" aria-hidden="true"></canvas>
+      <pre class="code" id="code" aria-hidden="true"><code id="codeIn"></code></pre>
+    </figure>
+
+    <article class="letter" id="letter">
+      <p class="past" id="pastChip" hidden><button type="button" id="backToday" class="chip">← back to today</button></p>
+      <p class="badge" id="badge" hidden></p>
+      <h2 class="flower"><span id="flowerName">…</span></h2>
+      <p class="meaning" id="meaning">…</p>
+      <div class="note" id="note" lang="en"></div>
+      <p class="sign" id="sign"></p>
+      <div class="actions">
+        <button type="button" class="link" id="replay">watch it bloom again</button>
+        <button type="button" class="link" id="keep">keep this one</button>
+      </div>
+    </article>
+  </div>
+</main>
+
+<!-- every flower so far -->
+<section id="garden" class="screen garden" hidden aria-labelledby="gardenTitle">
+  <header class="topbar">
+    <button class="chip" id="gardenBack" type="button">← today</button>
+    <p class="dateline">next flower in <b id="tomorrow">--:--:--</b></p>
+  </header>
+  <h1 class="garden-title" id="gardenTitle">your garden</h1>
+  <p class="garden-sub" id="gardenSub">…</p>
+  <ol class="beds" id="beds"></ol>
+</section>
+
+<section id="oops" class="screen oops" hidden>
+  <p class="eyebrow">hmm</p>
+  <h1 class="wait-title">The garden is still being planted.</h1>
+  <p class="wait-sub" id="oopsMsg">Try again in a little while.</p>
+</section>
+
+<noscript><p class="noscript">This garden needs JavaScript to grow.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0b0807">
+<meta name="color-scheme" content="dark">
+<title>studio · a flower, daily</title>
+<link rel="icon" href="../assets/icons/icon-192.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500&family=JetBrains+Mono:wght@400;700&display=swap">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="studio.css">
+<script type="module" src="studio.js"></script>
+</head>
+<body class="studio-page">
+<div class="grain" aria-hidden="true"></div>
+
+<section id="sLock" class="screen lock">
+  <p class="eyebrow">the studio</p>
+  <h1 class="lock-q" id="sLockTitle">Only for you.</h1>
+  <form class="lock-form" id="sLockForm" autocomplete="off">
+    <label class="sr" for="sLockA">Studio passphrase</label>
+    <input id="sLockA" type="password" placeholder="studio passphrase" autocomplete="off" spellcheck="false">
+    <button class="lock-go" type="submit" aria-label="Open the studio">→</button>
+  </form>
+  <p class="lock-hint" id="sLockHint"></p>
+  <p class="lock-msg" id="sLockMsg" aria-live="polite"></p>
+</section>
+
+<div id="app" class="studio" hidden>
+  <header class="s-top">
+    <p class="s-brand"><b>studio</b> <span>a flower, daily</span></p>
+    <nav class="s-tabs" aria-label="Studio sections">
+      <button type="button" data-tab="days" class="on">days</button>
+      <button type="button" data-tab="notes">notes</button>
+      <button type="button" data-tab="special">special days</button>
+      <button type="button" data-tab="settings">settings</button>
+      <button type="button" data-tab="publish">publish<i class="dirty-dot" id="dirtyDot" hidden></i></button>
+    </nav>
+  </header>
+  <p class="s-banner" id="sBanner" hidden></p>
+
+  <!-- days: every day's flower and note; change any of them -->
+  <section class="s-panel s-days" data-panel="days">
+    <div class="s-daylist" id="dayList" aria-label="Days"></div>
+    <div class="s-editor" id="dayEditor" aria-live="polite"></div>
+  </section>
+
+  <!-- the notes that take turns -->
+  <section class="s-panel" data-panel="notes" hidden>
+    <div class="s-head">
+      <h2>notes</h2>
+      <p id="notesInfo"></p>
+      <p class="s-help">Use <code>{her}</code> for her name, <code>{n}</code> for the day number, <code>{flower}</code>, <code>{flowers}</code> and <code>{meaning}</code> for the day's flower. A new line in the box is a new line on her screen.</p>
+      <button type="button" class="s-btn" data-add-note="top">+ add a note at the top</button>
+    </div>
+    <ol class="s-notes" id="noteList"></ol>
+    <button type="button" class="s-btn" data-add-note="bottom">+ add a note</button>
+  </section>
+
+  <!-- special days -->
+  <section class="s-panel" data-panel="special" hidden>
+    <div class="s-head">
+      <h2>special days</h2>
+      <p>These take the place of the usual note on their day. Birthdays and anniversaries turn the whole garden gold.</p>
+      <button type="button" class="s-btn" id="addSpecial">+ add a special day</button>
+    </div>
+    <div class="s-specials" id="specialList"></div>
+  </section>
+
+  <!-- settings -->
+  <section class="s-panel s-settings" data-panel="settings" hidden>
+    <div class="s-head"><h2>settings</h2></div>
+    <form id="settingsForm" autocomplete="off" onsubmit="return false">
+      <fieldset>
+        <legend>the two of you</legend>
+        <label>Her name, or what you call her <input id="setHer" maxlength="40" spellcheck="false"></label>
+        <p class="s-help">Notes say it wherever they have <code>{her}</code>. Its letters are also hidden among the characters of the code-text flowers.</p>
+        <label>Your sign-off, under every note <input id="setFrom" maxlength="40" spellcheck="false"></label>
+      </fieldset>
+      <fieldset>
+        <legend>dates</legend>
+        <label>Day 1, the first flower <input id="setStart" type="date"></label>
+        <p class="s-help" id="startHelp">Before this day she sees a countdown.</p>
+        <div class="s-md" data-md="birthday"><span>Her birthday</span></div>
+        <div class="s-md" data-md="anniversary"><span>Your anniversary</span></div>
+      </fieldset>
+      <fieldset>
+        <legend>her favourite flowers</legend>
+        <p class="s-help">Up to four. They come up twice as often.</p>
+        <div class="s-favs" id="setFavs"></div>
+      </fieldset>
+      <fieldset>
+        <legend>her lock</legend>
+        <label>The question she sees <input id="setQ" maxlength="120"></label>
+        <label>A hint, shown after two wrong tries (optional) <input id="setHint" maxlength="120"></label>
+        <label>The answer is
+          <select id="setType"><option value="text">words</option><option value="date">a date</option></select>
+        </label>
+        <p class="s-help">To change the answer, type it below (more than one spelling is fine, like "cafe coffee day" and "ccd"). Capitals, spaces and punctuation don't matter. Leave empty to keep the current answer.</p>
+        <div class="s-answers">
+          <input id="setA1" class="ans" placeholder="answer" spellcheck="false">
+          <input id="setA2" class="ans" placeholder="another spelling (optional)" spellcheck="false">
+          <input id="setA3" class="ans" placeholder="another spelling (optional)" spellcheck="false">
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>your studio passphrase</legend>
+        <p class="s-help">Opens this studio. Make it different from her answer, so she can't wander in here and read tomorrow's notes. Leave empty to keep the current one.</p>
+        <input id="setPass" type="password" placeholder="new studio passphrase" autocomplete="new-password">
+        <input id="setPass2" type="password" placeholder="type it again" autocomplete="new-password">
+      </fieldset>
+      <p class="s-help">Settings take effect when you save or publish.</p>
+    </form>
+  </section>
+
+  <!-- publish -->
+  <section class="s-panel s-publish" data-panel="publish" hidden>
+    <div class="s-head"><h2>publish</h2><p id="pubStatus"></p></div>
+    <div class="s-card" id="localCard" hidden>
+      <h3>save on this laptop</h3>
+      <p>Writes the garden to <code>data/vault.json</code> in the project folder. Upload it afterwards (git push, or ask Claude).</p>
+      <button type="button" class="s-btn s-primary" id="saveLocal">save to this laptop</button>
+    </div>
+    <div class="s-card">
+      <h3>publish to the live site</h3>
+      <p>Sends the encrypted garden straight to GitHub. The live site updates about a minute later.</p>
+      <label>GitHub repository <input id="ghRepo" placeholder="owner/name" spellcheck="false"></label>
+      <label>Branch <input id="ghBranch" placeholder="main" spellcheck="false"></label>
+      <label>Token <input id="ghToken" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false"></label>
+      <label class="s-check"><input type="checkbox" id="ghRemember"> remember the token on this device</label>
+      <details class="s-help">
+        <summary>how to make a token (one time)</summary>
+        <ol>
+          <li>On github.com: your picture → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.</li>
+          <li>Repository access: Only select repositories → the garden's repository.</li>
+          <li>Permissions → Repository permissions → Contents: Read and write. Nothing else.</li>
+          <li>Pick an expiry (up to a year), generate, and paste it above. It stays in this browser only.</li>
+        </ol>
+      </details>
+      <button type="button" class="s-btn s-primary" id="publishGh">publish</button>
+    </div>
+    <div class="s-card">
+      <h3>backup</h3>
+      <p>A plain copy of every note and setting, not encrypted. Keep it somewhere private.</p>
+      <div class="s-row">
+        <button type="button" class="s-btn" id="backupDl">download a backup</button>
+        <label class="s-btn s-file">restore a backup<input type="file" id="backupUp" accept="application/json,.json"></label>
+      </div>
+    </div>
+    <p class="s-msg" id="pubMsg" aria-live="polite"></p>
+  </section>
+</div>
+
+<p class="s-toast" id="toast" role="status" hidden></p>
+<noscript><p class="noscript">The studio needs JavaScript.</p></noscript>
+</body>
+</html>
