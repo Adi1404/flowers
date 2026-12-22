@@ -637,8 +637,26 @@ async function buildVault() {
   if (over.answerType !== (S.vault.answerType || 'text') && !answers.length) {
     throw new Error('You changed the kind of answer. Type the new answer in settings as well.');
   }
-  if (answers.length) over.locks = await makeLocks(S.raw, answers, it);
   const pass = $('setPass').value, pass2 = $('setPass2').value;
+  // Never let the garden go out with a lock that is weaker than it looks.
+  const n = normalizeAnswer;
+  const opensHerLock = async s => !!n(s) && (answers.length ? answers.some(a => n(a) === n(s)) : !!(await unlock(S.vault, s)));
+  if (!answers.length) {
+    for (const t of ['flowers', 'test']) { // the setup answers of tools/seal.mjs and testing
+      if (await unlock(S.vault, t)) throw new Error(`Her answer is still the temporary one ("${t}"). Type her real answer in settings, in the answer box under the question.`);
+    }
+  }
+  if (await opensHerLock(over.hint)) throw new Error('The hint is shown to anyone after two wrong tries, so it can\'t be the answer itself. Change the hint in settings.');
+  if (await opensHerLock(over.question)) throw new Error('The question can\'t be the answer itself. Change the question in settings.');
+  if (over.question !== S.vault.question && !answers.length
+    && !confirm('You changed the question but did not type a new answer, so the old answer still opens the garden. Save anyway?')) {
+    throw new Error('Not saved. Type her answer in settings, under the question.');
+  }
+  if (!S.vault.authorLocks?.length && !pass
+    && !confirm('You have not chosen a studio passphrase, so her answer also opens this studio, where she could read the notes before their day. Save anyway?')) {
+    throw new Error('Not saved. Choose your studio passphrase at the bottom of settings.');
+  }
+  if (answers.length) over.locks = await makeLocks(S.raw, answers, it);
   if (pass || pass2) {
     if (pass !== pass2) throw new Error('The two studio passphrases are not the same.');
     if (normalizeAnswer(pass).length < 6) throw new Error('Make the studio passphrase at least 6 letters or numbers long.');
