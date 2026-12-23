@@ -58,7 +58,7 @@ function dropdown(options, value, onChange, attrs = {}) {
 }
 
 let toastTimer = 0;
-function toast(text) {
+function toast(text, ms = 2600) {
   const t = $('toast');
   t.textContent = text;
   t.hidden = false;
@@ -66,7 +66,7 @@ function toast(text) {
   void t.offsetWidth;
   t.style.animation = '';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
 
 function msg(text, kind = '') {
@@ -79,6 +79,8 @@ function markDirty() {
   S.dirty = true;
   $('dirtyDot').hidden = false;
   updatePubStatus();
+  // "live now" was about the last publish; new changes are not live yet
+  if (LIVE.state === 'live' || LIVE.state === 'slow') stopLive();
 }
 function markClean() {
   S.dirty = false;
@@ -806,6 +808,7 @@ function openSend() {
     ? (hi ? `Tumhare liye kuch aa raha hai 🌷 ${said} ko khulega.` : `Something is on its way to you 🌷 It opens ${said}.`)
     : (hi ? 'Tumhare liye kuch bheja hai 🌷' : 'I sent you something 🌷');
   $('sendShare').hidden = !navigator.share;
+  showLive();
   $('sendDlg').showModal();
 }
 const sendBody = () => `${$('sendText').value.trim()}\n${$('sendLink').value}`.trim();
@@ -1130,6 +1133,7 @@ async function save(target) {
   if (testVault) return;
   const b = target === 'local' ? $('saveLocal') : $('publishGh');
   b.disabled = true;
+  if (target !== 'local') stopLive();
   msg(target === 'local' ? 'saving…' : 'publishing…');
   try {
     const { vault, data } = await buildVault();
@@ -1144,15 +1148,91 @@ async function save(target) {
     markClean();
     updateBanner();
     renderList();
-    msg(target === 'local'
-      ? 'Saved to data/vault.json on this laptop. Upload it when you are ready.'
-      : 'Published. Her page updates in about a minute.', 'ok');
-    toast(target === 'local' ? 'saved' : 'published');
+    if (target === 'local') {
+      msg('Saved to data/vault.json on this laptop. Upload it when you are ready.', 'ok');
+      toast('saved');
+    } else {
+      msg('');
+      toast('published');
+      watchLive(vault);
+    }
   } catch (e) {
     msg(e.message || String(e), 'err');
   } finally {
     b.disabled = false;
   }
+}
+
+// ---------- after publishing: is it on her page yet? ----------
+// GitHub needs about a minute to put a new vault on the site. Ask the site for
+// it the way her page does, until it is the one just published.
+const LIVE = { state: '', since: 0, token: 0, clock: 0 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+
+async function watchLive(vault, limit = 6 * 60000) {
+  const token = ++LIVE.token;
+  LIVE.since = Date.now();
+  setLive('wait');
+  await sleep(8000); // never live this soon
+  while (token === LIVE.token) {
+    try {
+      const res = await fetch(`${SITE}/data/vault.json`, { cache: 'no-cache' });
+      if (res.ok) {
+        const live = await res.json();
+        if (token !== LIVE.token) return;
+        if (live.iv === vault.iv && live.data === vault.data) return setLive('live');
+      }
+    } catch { /* no signal for a moment: ask again */ }
+    if (Date.now() - LIVE.since > limit) return setLive('slow');
+    await sleep(5000);
+  }
+}
+
+function stopLive() {
+  LIVE.token++;
+  setLive('');
+}
+
+function setLive(state) {
+  LIVE.state = state;
+  clearInterval(LIVE.clock);
+  if (state === 'wait') LIVE.clock = setInterval(tickLive, 1000);
+  showLive();
+  if (state === 'live') toast('live now: she can see it ✿', 5000);
+}
+
+const LIVE_TEXT = {
+  wait: ['Published ✓ Putting it on her page… ', ' (usually about a minute)'],
+  live: ['✓ Live now. She sees it when she opens the page, or as soon as she comes back to it.'],
+  slow: ['Published ✓ GitHub is slower than usual: it will be on her page in a few minutes.'],
+};
+
+function showLive() {
+  const parts = LIVE_TEXT[LIVE.state];
+  const box = $('liveMsg');
+  box.hidden = !parts;
+  box.className = `s-msg live-msg ${LIVE.state === 'slow' ? '' : 'ok'}`;
+  box.textContent = '';
+  // the send box: only when nothing new is waiting to be published
+  const send = $('sendLive');
+  send.hidden = !parts || S.dirty;
+  send.className = `send-live live-${LIVE.state}`;
+  send.textContent = '';
+  if (!parts) return;
+  const line = (el, extra = '') => {
+    if (LIVE.state === 'wait') el.append(h('i', { class: 'live-dot', 'aria-hidden': 'true' }));
+    el.append(parts[0]);
+    if (LIVE.state === 'wait') el.append(h('span', { class: 'live-clock', 'aria-hidden': 'true', text: mmss(Date.now() - LIVE.since) }), parts[1]);
+    if (extra) el.append(h('br'), extra);
+  };
+  line(box);
+  line(send, LIVE.state === 'wait' ? 'Send it once this says live.' : '');
+}
+
+function tickLive() {
+  const t = mmss(Date.now() - LIVE.since);
+  for (const el of document.querySelectorAll('.live-clock')) el.textContent = t;
 }
 
 function downloadBackup() {
@@ -1188,6 +1268,6 @@ async function restoreBackup(e) {
 }
 
 // for checking things by hand on this computer
-if (isLocal) window.__studio = { S, P, select, edit, cur };
+if (isLocal) window.__studio = { S, P, select, edit, cur, watchLive, stopLive, LIVE };
 
 boot();

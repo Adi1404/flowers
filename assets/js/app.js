@@ -40,7 +40,7 @@ const store = {
 const idle = (fn) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 300));
 const canPreview = () => isLocal || store.get(AUTHOR) === '1';
 
-const state = { vault: null, data: null, gift: null, mode: '', preview: false, screen: '', openCount: 0 };
+const state = { vault: null, raw: null, data: null, gift: null, mode: '', preview: false, screen: '', openCount: 0 };
 const music = new MusicBox();
 let atmos;
 
@@ -94,9 +94,11 @@ async function boot() {
   if (query.has('preview') && canPreview()) return bootPreview();
 
   try {
-    const res = await fetch(testVault || 'data/vault.json', { cache: 'no-store' });
+    // no-cache: always asks the site, but an unchanged vault costs nothing
+    const res = await fetch(testVault || 'data/vault.json', { cache: 'no-cache' });
     if (!res.ok) throw new Error(`vault ${res.status}`);
     state.vault = await res.json();
+    freshAt = Date.now();
   } catch {
     showOops();
     return;
@@ -105,7 +107,9 @@ async function boot() {
   const saved = store.get(KEY);
   if (saved) {
     try {
-      state.data = await openVault(state.vault, fromB64(saved));
+      const raw = fromB64(saved);
+      state.data = await openVault(state.vault, raw);
+      state.raw = raw;
     } catch {
       store.del(KEY);
     }
@@ -132,11 +136,14 @@ function showLock() {
     busy = true;
     lock.classList.add('busy');
     $('lockMsg').textContent = '';
+    const v = state.vault; // the newest one, if it changed while the lock was open
     const raw = await unlock(v, input.value);
     lock.classList.remove('busy');
     if (raw) {
       store.set(KEY, toB64(raw));
       state.data = await openVault(v, raw);
+      state.raw = raw;
+      state.vault = v;
       $('lockMsg').textContent = 'there you are.';
       input.blur();
       setTimeout(enter, 900);
@@ -153,10 +160,15 @@ function showLock() {
 }
 
 // ---------- where to go ----------
+// The vault's data, ready for her screen: upgraded, and his drafts left out.
+function forHer(d) {
+  d = upgrade(d);
+  d.bouquets = d.bouquets.filter((b) => !b.draft);
+  return d;
+}
+
 function enter() {
-  state.data = upgrade(state.data);
-  // his drafts never reach her screen
-  state.data.bouquets = state.data.bouquets.filter((b) => !b.draft);
+  state.data = forHer(state.data);
   // The first version kept no list of what she opened. On her first visit to
   // this one, the days she already had count as opened, except the newest,
   // which comes again in its envelope.
@@ -250,8 +262,98 @@ function checkOpenings() {
   if (state.screen === 'gift' && fresh.length) toast('a new bouquet just bloomed ✿', () => go(`#b=${fresh[fresh.length - 1].id}`));
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) checkOpenings();
+  if (document.hidden) return;
+  checkOpenings();
+  refresh({ back: true });
 });
+
+// ---------- what he published while this page was open ----------
+// The page can sit open on her phone for days. Whenever she comes back to it,
+// and every minute while she looks at it, it asks the site for the vault
+// again (the browser downloads it only when it changed), so a new bouquet or
+// a changed note shows up without a reload.
+const AGAIN = 60000;
+let freshAt = 0, freshBusy = false;
+// the fields that change only the card, not the bouquet itself
+const CARD_ONLY = ['title', 'message', 'sign', 'songUrl', 'music', 'openAt', 'tease', 'created', 'seen'];
+const looksOf = (b) => JSON.stringify(Object.keys(b).filter((k) => !CARD_ONLY.includes(k)).sort().map((k) => [k, b[k]]));
+
+async function refresh({ back = false } = {}) {
+  if (!state.vault || state.preview || freshBusy || opening || Date.now() - freshAt < 5000) return;
+  freshBusy = true;
+  freshAt = Date.now();
+  try {
+    const res = await fetch(testVault || 'data/vault.json', { cache: 'no-cache' });
+    if (!res.ok) return;
+    const vault = await res.json();
+    if (vault.iv === state.vault.iv && vault.data === state.vault.data) return;
+    if (!state.data || !state.raw) {
+      // still at the lock: the newest question, and the newest locks for her answer
+      state.vault = vault;
+      if (state.screen === 'lock') $('lockQ').textContent = vault.question || 'What is our word?';
+      return;
+    }
+    const data = forHer(await openVault(vault, state.raw));
+    state.vault = vault;
+    applyFresh(data, back);
+  } catch (e) {
+    console.warn('checking for new bouquets', e); // no signal, or a new key: the next visit sorts it out
+  } finally {
+    freshBusy = false;
+  }
+}
+
+function applyFresh(data, back) {
+  const now = localIso();
+  const before = new Set(openBouquets(state.data, now).map((b) => b.id));
+  state.data = data;
+  state.openCount = openBouquets(data, now).length;
+  scheduleOpenings();
+  // a bouquet that just arrived (the oldest first, like route(), so they open in order)
+  const fresh = unseenOpen().filter((b) => !before.has(b.id)).pop();
+  // she was away and came back to something new: it waits in its envelope
+  if (fresh && back) return go(`#b=${fresh.id}`);
+  if (state.screen === 'gift' && state.gift) {
+    const was = state.gift, b = data.bouquets.find((x) => x.id === was.id);
+    if (!b || !isOpen(b, now)) return route(); // taken back, or moved to another day
+    if (looksOf(b) !== looksOf(was)) openGift(b, { envelope: $('gift').classList.contains('env-on') });
+    else if (JSON.stringify(b) !== JSON.stringify(was)) renewCard(b);
+    else setNext(b);
+  } else if (state.screen === 'gallery') {
+    showGallery();
+  } else if (state.screen === 'wait' || state.screen === 'oops') {
+    route();
+  }
+  updateAllDot();
+  if (fresh && state.gift?.id !== fresh.id) toast('a new bouquet just bloomed ✿', () => go(`#b=${fresh.id}`));
+}
+
+// The same bouquet with new words: the card writes itself again.
+function renewCard(b) {
+  state.gift = b;
+  fillCard(b, numberOf(state.data, b));
+  $('when').textContent = whenText(whenOf(b));
+  $('sound').hidden = !b.music;
+  if (!b.music && music.playing) {
+    music.stop();
+    setSoundUi(false);
+  }
+  document.title = `${titleOf(b).toLowerCase()} · flowers`;
+  if (cardShown) {
+    noteShown = false;
+    revealNote();
+  }
+  // a longer or shorter note moves the card: frame the bouquet again
+  cardDirty = true;
+  if (state.mode === '3d') stage3d?.reframe();
+  else layoutFlat();
+}
+
+const comeBack = () => { if (!document.hidden) refresh({ back: true }); };
+window.addEventListener('focus', comeBack);
+window.addEventListener('online', comeBack);
+window.addEventListener('pageshow', (e) => { if (e.persisted) comeBack(); });
+setInterval(() => { if (!document.hidden) refresh(); }, AGAIN);
 
 // ---------- one bouquet ----------
 let openToken = 0;
@@ -382,6 +484,9 @@ function fillCard(b, n) {
   const song = $('song');
   song.hidden = !b.songUrl;
   song.href = b.songUrl || '#';
+  setNext(b);
+}
+function setNext(b) {
   const next = state.preview ? null : unseenOpen().filter((x) => x.id !== b.id).pop();
   $('nextOne').hidden = !next;
   $('nextOne').dataset.id = next?.id || '';
@@ -988,6 +1093,6 @@ const bud = {
 };
 
 // for checking things by hand on this computer
-if (isLocal) window.__app = { state, music, get stage3d() { return stage3d; }, get flat() { return flat; }, get thumbStage() { return thumbStage; } };
+if (isLocal) window.__app = { state, music, refresh, get stage3d() { return stage3d; }, get flat() { return flat; }, get thumbStage() { return thumbStage; } };
 
 boot();

@@ -5,7 +5,8 @@
 // cached copy first.
 
 const CACHE = 'garden-v2';
-const CORE = ['./', 'index.html', 'assets/css/app.css', 'assets/js/app.js', 'manifest.webmanifest', 'assets/icons/icon-192.png'];
+// app.js?v=…: the same name as in index.html (browsers keep scripts for hours)
+const CORE = ['./', 'index.html', 'assets/css/app.css', 'assets/js/app.js?v=3', 'manifest.webmanifest', 'assets/icons/icon-192.png'];
 const SLOW = 6000; // after this long, a cached copy beats a slow network
 
 self.addEventListener('install', e => {
