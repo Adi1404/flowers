@@ -25,6 +25,9 @@ function pickWrap(c, key) {
     W.tissue = toHex(mulc(hex(W.tissue), 0.56));
     W.tissue2 = toHex(mulc(hex(W.tissue2), 0.56));
   }
+  // a ribbon chosen in the studio
+  const R = c.plan.ribbon;
+  if (R?.color) { W.ribbon = R.color; W.ribbonShade = toHex(mulc(hex(R.color), 0.68)); W.ribbonLabel = String(R.label || 'silk').toLowerCase(); }
   return W;
 }
 
@@ -421,8 +424,8 @@ function loose(c) {
   c.items.push(...stems);
   buds.forEach((b, i) => c.items.push(headItem(b, 0.34 + i * 0.05, 0.22)));
   heads.forEach((h, i) => c.items.push(headItem(h, 0.36 + 0.36 * (i / Math.max(1, K - 1)) + rng.range(-0.02, 0.02), 0.34)));
-  if (rng.chance(0.5)) {
-    const W = WRAPS[rng.pick(['kraft', 'blush', 'cream'])];
+  if (c.plan.ribbon?.color || rng.chance(0.5)) {
+    const W = c.plan.ribbon?.color ? pickWrap(c, 'kraft') : WRAPS[rng.pick(['kraft', 'blush', 'cream'])];
     c.items.push(...ribbon([X[0], X[1] + 0.01], W, rng, 0.75, 0.8, 0.94));
   }
   c.heads = heads;

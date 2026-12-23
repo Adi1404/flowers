@@ -8,14 +8,15 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b0807">
 <meta name="color-scheme" content="dark">
-<title>studio · a flower, daily</title>
+<title>studio · flowers, for you</title>
 <link rel="icon" href="../assets/icons/icon-192.png" type="image/png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500&family=JetBrains+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="../assets/css/main.css">
-<link rel="stylesheet" href="studio.css">
-<script type="module" src="studio.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&family=Kalam:wght@400;700&family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500&family=JetBrains+Mono:wght@400;700&display=swap">
+<link rel="stylesheet" href="../assets/css/app.css">
+<link rel="stylesheet" href="studio.css?v=2">
+<script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three/addons/" } }</script>
+<script type="module" src="studio.js?v=2"></script>
 </head>
 <body class="studio-page">
 <div class="grain" aria-hidden="true"></div>
@@ -34,43 +35,67 @@
 
 <div id="app" class="studio" hidden>
   <header class="s-top">
-    <p class="s-brand"><b>studio</b> <span>a flower, daily</span></p>
+    <p class="s-brand"><b>studio</b> <span>flowers, for you</span></p>
     <nav class="s-tabs" aria-label="Studio sections">
-      <button type="button" data-tab="days" class="on">days</button>
-      <button type="button" data-tab="notes">notes</button>
-      <button type="button" data-tab="special">special days</button>
+      <button type="button" data-tab="bouquets" class="on">bouquets</button>
+      <button type="button" data-tab="messages">messages</button>
       <button type="button" data-tab="settings">settings</button>
       <button type="button" data-tab="publish">publish<i class="dirty-dot" id="dirtyDot" hidden></i></button>
     </nav>
+    <p class="s-mode" id="testBadge" hidden>test vault · nothing is saved</p>
   </header>
-  <p class="s-banner" id="sBanner" hidden></p>
+  <div class="s-banner" id="sBanner" hidden></div>
 
-  <!-- days: every day's flower and note; change any of them -->
-  <section class="s-panel s-days" data-panel="days">
-    <div class="s-daylist" id="dayList" aria-label="Days"></div>
-    <div class="s-editor" id="dayEditor" aria-live="polite"></div>
+  <!-- bouquets: the list, and the one being made -->
+  <section class="s-panel s-bq" id="bqPanel" data-panel="bouquets" data-view="list">
+    <aside class="bq-side">
+      <div class="bq-new">
+        <button type="button" class="s-btn s-primary" id="newBtn">+ new bouquet</button>
+        <button type="button" class="s-btn" id="surpriseBtn" title="a new bouquet, picked at random">surprise me</button>
+      </div>
+      <ol class="bq-list" id="bqList" aria-label="Bouquets"></ol>
+    </aside>
+
+    <div class="bq-edit" id="bqEdit">
+      <div class="bq-back"><button type="button" class="s-btn s-quiet" id="backBtn">← all bouquets</button></div>
+      <div class="bq-stage">
+        <div class="bq-view" id="bqView">
+          <canvas class="bq-gl" id="bqGl" aria-label="the bouquet, as she will see it. drag to turn it."></canvas>
+          <figure class="flat bq-flat" id="bqFlat" hidden aria-hidden="true">
+            <canvas class="cv cv-glyph"></canvas>
+            <canvas class="cv cv-glow"></canvas>
+            <canvas class="cv cv-silk"></canvas>
+            <canvas class="cv cv-petals"></canvas>
+            <pre class="code"><code></code></pre>
+          </figure>
+          <p class="bq-busy" id="bqBusy" hidden>arranging…</p>
+          <div class="bq-tools">
+            <button type="button" class="s-chip" id="playBtn" title="watch it open again">▶ play</button>
+            <button type="button" class="s-chip" id="fullBtn" title="see it full screen, as she will">full screen ↗</button>
+          </div>
+        </div>
+        <div class="bq-card" id="bqCard" aria-live="polite">
+          <p class="bc-when" id="bcWhen"></p>
+          <h3 class="bc-title" id="bcTitle"></h3>
+          <p class="bc-meaning" id="bcMeaning"></p>
+          <p class="bc-note" id="bcNote"></p>
+          <p class="bc-sign" id="bcSign"></p>
+        </div>
+      </div>
+      <form class="bq-form" id="bqForm" autocomplete="off" onsubmit="return false"></form>
+    </div>
   </section>
 
-  <!-- the notes that take turns -->
-  <section class="s-panel" data-panel="notes" hidden>
+  <!-- the message library -->
+  <section class="s-panel s-msgs" data-panel="messages" hidden>
     <div class="s-head">
-      <h2>notes</h2>
-      <p id="notesInfo"></p>
-      <p class="s-help">Use <code>{her}</code> for her name, <code>{n}</code> for the day number, <code>{flower}</code>, <code>{flowers}</code> and <code>{meaning}</code> for the day's flower. A new line in the box is a new line on her screen.</p>
-      <button type="button" class="s-btn" data-add-note="top">+ add a note at the top</button>
+      <h2>messages</h2>
+      <p id="libInfo"></p>
+      <p class="s-help">In a message, <code>{her}</code> becomes her name, <code>{flowers}</code> and <code>{flower}</code> the bouquet's main flower, <code>{meaning}</code> what it means, and <code>{bouquet}</code> the whole bouquet ("twelve deep red roses").</p>
     </div>
-    <ol class="s-notes" id="noteList"></ol>
-    <button type="button" class="s-btn" data-add-note="bottom">+ add a note</button>
-  </section>
-
-  <!-- special days -->
-  <section class="s-panel" data-panel="special" hidden>
-    <div class="s-head">
-      <h2>special days</h2>
-      <p>These take the place of the usual note on their day. Birthdays and anniversaries turn the whole garden gold.</p>
-      <button type="button" class="s-btn" id="addSpecial">+ add a special day</button>
-    </div>
-    <div class="s-specials" id="specialList"></div>
+    <div class="lib-tools" id="libTools"></div>
+    <button type="button" class="s-btn" id="libAdd">+ write a new message</button>
+    <ol class="lib-list" id="libList"></ol>
   </section>
 
   <!-- settings -->
@@ -80,20 +105,9 @@
       <fieldset>
         <legend>the two of you</legend>
         <label>Her name, or what you call her <input id="setHer" maxlength="40" spellcheck="false"></label>
-        <p class="s-help">Notes say it wherever they have <code>{her}</code>. Its letters are also hidden among the characters of the code-text flowers.</p>
-        <label>Your sign-off, under every note <input id="setFrom" maxlength="40" spellcheck="false"></label>
-      </fieldset>
-      <fieldset>
-        <legend>dates</legend>
-        <label>Day 1, the first flower <input id="setStart" type="date"></label>
-        <p class="s-help" id="startHelp">Before this day she sees a countdown.</p>
-        <div class="s-md" data-md="birthday"><span>Her birthday</span></div>
-        <div class="s-md" data-md="anniversary"><span>Your anniversary</span></div>
-      </fieldset>
-      <fieldset>
-        <legend>her favourite flowers</legend>
-        <p class="s-help">Up to four. They come up twice as often.</p>
-        <div class="s-favs" id="setFavs"></div>
+        <p class="s-help">Messages say it wherever they have <code>{her}</code>, and the envelope says "for …".</p>
+        <label>Your sign-off, under every message <input id="setFrom" maxlength="40" spellcheck="false"></label>
+        <p class="s-help">A bouquet can have its own sign-off too.</p>
       </fieldset>
       <fieldset>
         <legend>her lock</legend>
@@ -102,7 +116,7 @@
         <label>The answer is
           <select id="setType"><option value="text">words</option><option value="date">a date</option></select>
         </label>
-        <p class="s-help">To change the answer, type it below (more than one spelling is fine, like "cafe coffee day" and "ccd"). Capitals, spaces and punctuation don't matter. Leave empty to keep the current answer.</p>
+        <p class="s-help">To change the answer, type it below (more than one spelling is fine). Capitals, spaces and punctuation don't matter. Leave empty to keep the current answer.</p>
         <div class="s-answers">
           <input id="setA1" class="ans" placeholder="answer" spellcheck="false">
           <input id="setA2" class="ans" placeholder="another spelling (optional)" spellcheck="false">
@@ -111,7 +125,7 @@
       </fieldset>
       <fieldset>
         <legend>your studio passphrase</legend>
-        <p class="s-help">Opens this studio. Make it different from her answer, so she can't wander in here and read tomorrow's notes. Leave empty to keep the current one.</p>
+        <p class="s-help">Opens this studio. Keep it different from her answer, so she can't wander in here and see bouquets before their day. Leave empty to keep the current one.</p>
         <input id="setPass" type="password" placeholder="new studio passphrase" autocomplete="new-password">
         <input id="setPass2" type="password" placeholder="type it again" autocomplete="new-password">
       </fieldset>
@@ -124,12 +138,12 @@
     <div class="s-head"><h2>publish</h2><p id="pubStatus"></p></div>
     <div class="s-card" id="localCard" hidden>
       <h3>save on this laptop</h3>
-      <p>Writes the garden to <code>data/vault.json</code> in the project folder. Upload it afterwards (git push, or ask Claude).</p>
+      <p>Writes everything to <code>data/vault.json</code> in the project folder. Upload it afterwards (git push, or ask Claude).</p>
       <button type="button" class="s-btn s-primary" id="saveLocal">save to this laptop</button>
     </div>
     <div class="s-card">
       <h3>publish to the live site</h3>
-      <p>Sends the encrypted garden straight to GitHub. The live site updates about a minute later.</p>
+      <p>Sends the encrypted bouquets straight to GitHub. Her page updates about a minute later.</p>
       <label>GitHub repository <input id="ghRepo" placeholder="owner/name" spellcheck="false"></label>
       <label>Branch <input id="ghBranch" placeholder="main" spellcheck="false"></label>
       <label>Token <input id="ghToken" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false"></label>
@@ -138,7 +152,7 @@
         <summary>how to make a token (one time)</summary>
         <ol>
           <li>On github.com: your picture → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.</li>
-          <li>Repository access: Only select repositories → the garden's repository.</li>
+          <li>Repository access: Only select repositories → the site's repository.</li>
           <li>Permissions → Repository permissions → Contents: Read and write. Nothing else.</li>
           <li>Pick an expiry (up to a year), generate, and paste it above. It stays in this browser only.</li>
         </ol>
@@ -147,7 +161,7 @@
     </div>
     <div class="s-card">
       <h3>backup</h3>
-      <p>A plain copy of every note and setting, not encrypted. Keep it somewhere private.</p>
+      <p>A plain copy of every bouquet, message and setting, not encrypted. Keep it somewhere private.</p>
       <div class="s-row">
         <button type="button" class="s-btn" id="backupDl">download a backup</button>
         <label class="s-btn s-file">restore a backup<input type="file" id="backupUp" accept="application/json,.json"></label>
@@ -156,6 +170,47 @@
     <p class="s-msg" id="pubMsg" aria-live="polite"></p>
   </section>
 </div>
+
+<!-- start a new bouquet -->
+<dialog class="s-dialog" id="newDlg" aria-labelledby="newDlgTitle">
+  <form method="dialog" class="dlg-body">
+    <h3 id="newDlgTitle">A new bouquet</h3>
+    <p class="s-help">Start from one of these, then change anything you like.</p>
+    <div class="preset-grid" id="presetGrid"></div>
+    <div class="s-row dlg-end"><button class="s-btn s-quiet" value="cancel">cancel</button></div>
+  </form>
+</dialog>
+
+<!-- pick a message -->
+<dialog class="s-dialog s-wide" id="pickDlg" aria-labelledby="pickDlgTitle">
+  <div class="dlg-body">
+    <div class="dlg-head">
+      <h3 id="pickDlgTitle">Pick a message</h3>
+      <button type="button" class="s-btn s-quiet" data-close>close</button>
+    </div>
+    <div class="lib-tools" id="pickTools"></div>
+    <ol class="lib-list pick" id="pickList"></ol>
+  </div>
+</dialog>
+
+<!-- send it to her -->
+<dialog class="s-dialog" id="sendDlg" aria-labelledby="sendDlgTitle">
+  <div class="dlg-body">
+    <div class="dlg-head">
+      <h3 id="sendDlgTitle">Send it to her</h3>
+      <button type="button" class="s-btn s-quiet" data-close>close</button>
+    </div>
+    <p class="send-warn" id="sendWarn" hidden></p>
+    <p class="s-help" id="sendInfo"></p>
+    <label>The link <input id="sendLink" readonly></label>
+    <label>Your message with it <textarea id="sendText" rows="3"></textarea></label>
+    <div class="s-row send-btns">
+      <button type="button" class="s-btn s-primary" id="sendWa">WhatsApp</button>
+      <button type="button" class="s-btn" id="sendCopy">copy message and link</button>
+      <button type="button" class="s-btn" id="sendShare" hidden>share…</button>
+    </div>
+  </div>
+</dialog>
 
 <p class="s-toast" id="toast" role="status" hidden></p>
 <noscript><p class="noscript">The studio needs JavaScript.</p></noscript>

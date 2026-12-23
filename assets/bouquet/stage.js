@@ -1,0 +1,578 @@
+// A full-screen 3D stage for one bouquet: renderer, camera, lights, the look's
+// finishing pass, the opening timeline and the camera moves. Her page, the
+// studio preview and the gallery pictures all use it.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { clamp, lerp, easeInOutCubic } from './geo.js';
+import { buildBouquet, buildFall } from './bouquet.js';
+import { LOOK3D, MaterialBank, makeBackground, FinalShader, srgbVec } from './looks.js';
+import { FLOWERS, backgroundOf, colourOf, mainFlower, is3d } from './catalog.js';
+
+const TIERS = [
+  { dpr: 2, samples: 4, bloom: true },
+  { dpr: 1.5, samples: 4, bloom: true },
+  { dpr: 1.25, samples: 2, bloom: true },
+  { dpr: 1, samples: 0, bloom: false },
+];
+export const CARD_AT = 6.6; // when the message card comes in
+export const DONE_AT = 9; // everything has opened by now
+const ROTATE_AT = 8;
+const FOV = 32;
+const NO_MARGIN = { top: 0.05, bottom: 0.05, left: 0.04, right: 0.04 };
+
+export function canDo3D() {
+  try {
+    const c = document.createElement('canvas');
+    return !!(window.WebGL2RenderingContext && c.getContext('webgl2'));
+  } catch (e) {
+    return false;
+  }
+}
+
+export class Stage3D {
+  // opts: interactive (drag to turn), frame(cardShown, w, h) -> margins as parts
+  // of the screen, onCard(), onTouch(), onLost(), lite (cheaper glass), still
+  // (no animation loop: for pictures)
+  constructor(canvas, opts = {}) {
+    this.canvas = canvas;
+    this.opts = { interactive: true, ...opts };
+    this.reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.coarse = matchMedia('(pointer: coarse)').matches;
+    this.lite = opts.lite ?? this.coarse;
+    this.tier = opts.tier ?? (this.coarse ? 1 : 0);
+    this.T = 0;
+    this.time = 0;
+    this.cardShown = false;
+    this.glide = 1; // 0 -> 1 while the picture moves to new margins
+    this.from = null; // the margins it moves from
+    this.cur = null; // the margins used last
+    this.touched = false;
+    this.lastTouch = -1e9;
+    this.running = false;
+    this.spec = null;
+
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, stencil: false, powerPreference: 'high-performance' }));
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    this.size = new THREE.Vector2();
+    this.measureCanvas();
+    r.setPixelRatio(this.pr());
+    r.setSize(this.w, this.h, false);
+
+    const scene = (this.scene = new THREE.Scene());
+    const camera = (this.camera = new THREE.PerspectiveCamera(FOV, this.w / this.h, 0.1, 60));
+    camera.position.set(0, 0.5, 5);
+    scene.add(camera);
+    // the lights ride with the camera, so the side you look at is always lit
+    this.hemi = new THREE.HemisphereLight();
+    this.key = new THREE.DirectionalLight();
+    this.rim = new THREE.DirectionalLight();
+    this.fill = new THREE.DirectionalLight();
+    this.key.position.set(2.4, 3.4, 1.2);
+    this.fill.position.set(-2.8, -0.4, 1.4);
+    scene.add(this.hemi);
+    camera.add(this.key, this.rim, this.fill);
+
+    const pmrem = new THREE.PMREMGenerator(r);
+    this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    this.bg = makeBackground();
+    scene.add(this.bg.mesh);
+    this.bank = new MaterialBank();
+    this.normalMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
+
+    this.renderPass = new RenderPass(scene, camera);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.16, 0.5, 0.9);
+    this.outputPass = new OutputPass();
+    this.finalPass = new ShaderPass(FinalShader);
+    this.buildPost();
+
+    this.fit = { d: 4, box: new THREE.Box3(new THREE.Vector3(-0.9, -1.2, -0.9), new THREE.Vector3(0.9, 0.9, 0.9)), tall: 2.1, centre: new THREE.Vector3(0, -0.15, 0), target: new THREE.Vector3() };
+    if (this.opts.interactive) {
+      const c = (this.controls = new OrbitControls(camera, canvas));
+      c.enableDamping = true;
+      c.dampingFactor = 0.08;
+      c.enablePan = false;
+      c.rotateSpeed = 0.75;
+      c.zoomSpeed = 0.8;
+      c.minPolarAngle = 0.45;
+      c.maxPolarAngle = 1.95;
+      c.autoRotateSpeed = 1.2;
+      c.addEventListener('start', () => {
+        this.touched = true;
+        this.lastTouch = performance.now();
+        this.opts.onTouch?.();
+      });
+      c.addEventListener('end', () => (this.lastTouch = performance.now()));
+    }
+
+    this.meter = { t0: 0, n: 0 };
+    this.frame = this.frame.bind(this);
+    this.onVis = () => {
+      if (!this.running) return;
+      if (document.hidden) this.renderer.setAnimationLoop(null);
+      else {
+        this.last = performance.now();
+        this.renderer.setAnimationLoop(this.frame);
+      }
+    };
+    document.addEventListener('visibilitychange', this.onVis);
+    this.onLost = (e) => {
+      e.preventDefault();
+      this.stop();
+      this.opts.onLost?.();
+    };
+    canvas.addEventListener('webglcontextlost', this.onLost);
+    if (!this.opts.still && window.ResizeObserver) {
+      let queued = false;
+      this.ro = new ResizeObserver(() => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => {
+          queued = false;
+          this.resize();
+        });
+      });
+      this.ro.observe(canvas);
+    }
+  }
+
+  pr() {
+    return Math.min(window.devicePixelRatio || 1, TIERS[this.tier].dpr);
+  }
+  measureCanvas() {
+    this.w = Math.max(1, Math.round(this.canvas.clientWidth || innerWidth));
+    this.h = Math.max(1, Math.round(this.canvas.clientHeight || innerHeight));
+  }
+
+  // post-processing: scene -> (bloom) -> tone map -> ink / halftone / paint / grain
+  buildPost() {
+    const r = this.renderer;
+    this.composer?.dispose();
+    this.normalRT?.dispose();
+    r.getDrawingBufferSize(this.size);
+    const { x, y } = this.size;
+    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(x, y, { type: THREE.HalfFloatType, samples: TIERS[this.tier].samples }));
+    this.composer.setPixelRatio(r.getPixelRatio());
+    this.composer.setSize(this.w, this.h);
+    this.normalRT = new THREE.WebGLRenderTarget(x, y, { depthTexture: new THREE.DepthTexture(x, y) });
+    this.finalPass.uniforms.tNormal.value = this.normalRT.texture;
+    this.finalPass.uniforms.tDepth.value = this.normalRT.depthTexture;
+    this.setPasses();
+    this.sizeUniforms();
+  }
+  setPasses() {
+    const c = this.composer, L = LOOK3D[this.look || 'real'];
+    c.passes.length = 0;
+    c.addPass(this.renderPass);
+    if (L.bloom && TIERS[this.tier].bloom) {
+      this.bloomPass.strength = L.bloom;
+      this.bloomPass.radius = L.bloomRadius ?? 0.5;
+      this.bloomPass.threshold = L.bloomThreshold ?? 0.9;
+      c.addPass(this.bloomPass);
+    }
+    c.addPass(this.outputPass);
+    c.addPass(this.finalPass);
+  }
+  sizeUniforms() {
+    this.renderer.getDrawingBufferSize(this.size);
+    const L = LOOK3D[this.look || 'real'], dpr = this.renderer.getPixelRatio(), u = this.finalPass.uniforms;
+    u.uRes.value.copy(this.size);
+    u.uInkW.value = (L.inkW || 1) * dpr;
+    u.uDot.value = (L.dot || 6) * dpr;
+    u.uDpr.value = dpr;
+    u.uNear.value = this.camera.near;
+    u.uFar.value = this.camera.far;
+  }
+
+  setLook(id) {
+    if (!LOOK3D[id]) id = 'real';
+    this.look = id;
+    const L = LOOK3D[id], r = this.renderer;
+    r.toneMapping = L.tone;
+    r.toneMappingExposure = L.exposure;
+    this.scene.environment = L.env ? this.envTex : null;
+    this.scene.environmentIntensity = L.env || 0;
+    const { hemi: h, key: k, rim: m, fill: f } = L.lights;
+    this.hemi.color.set(h[0]);
+    this.hemi.groundColor.set(h[1]);
+    this.hemi.intensity = h[2];
+    this.key.color.set(k[0]);
+    this.key.intensity = k[1];
+    this.rim.color.set(m[0]);
+    this.rim.intensity = m[1];
+    this.fill.color.set(f[0]);
+    this.fill.intensity = f[1];
+    const u = this.finalPass.uniforms;
+    u.uInk.value = L.ink ? 1 : 0;
+    u.uInkColor.value.copy(srgbVec(L.inkColor || '#000000'));
+    u.uHalf.value = L.half ? 1 : 0;
+    u.uVig.value = L.vignette;
+    u.uGrain.value = L.grain;
+    u.uSat.value = L.sat;
+    u.uMode.value = L.mode || 0;
+    this.sizeUniforms();
+    this.setPasses();
+  }
+
+  // Build the bouquet for a spec. With play false it shows the finished bouquet;
+  // with hold it gets ready and draws the first moment, then waits for start().
+  async show(spec, { play = true, hold = false } = {}) {
+    this.spec = spec;
+    const look = is3d(spec.look) ? spec.look : 'real';
+    this.disposeBouquet();
+    const detail = this.tier >= 3 ? 1 : 2;
+    this.bouquet = buildBouquet(spec, { detail });
+    this.scene.add(this.bouquet.root);
+    if (spec.petals !== false) {
+      this.fall = buildFall({ count: this.reduced ? 10 : this.coarse ? 24 : 34, seed: 5 });
+      this.scene.add(this.fall.mesh);
+    }
+    this.setLook(look);
+    this.applyMaterials();
+    const main = mainFlower(spec);
+    this.bg.set(backgroundOf(spec), colourOf(main.kind, main.colour).mid);
+    this.elev = this.bouquet.elevation;
+    this.measure();
+    // the first frame past CARD_AT calls onCard; starting there, the card is in at once
+    this.T = play && !this.reduced ? 0 : DONE_AT;
+    this.cardShown = this.T >= CARD_AT;
+    this.glide = 1;
+    this.from = null;
+    this.refit(true);
+    this.introCam = play && !this.reduced && !this.touched;
+    this.fall?.reset();
+    this.pose();
+    if (this.cardShown) this.opts.onCard?.();
+    if (!this.opts.still) {
+      try {
+        await this.renderer.compileAsync(this.scene, this.camera);
+      } catch (e) {
+        /* compiles on first draw instead */
+      }
+      if (this.spec !== spec) return; // a newer one came in while compiling
+      if (hold) this.draw(0);
+      else this.start();
+    }
+  }
+
+  applyMaterials() {
+    const { bank, look, lite } = this;
+    this.bouquet.setMaterials((d) => bank.get(look, d, lite));
+    if (this.fall) this.fall.mesh.material = bank.get(look, { role: 'fall', kind: this.bouquet.main.kind, ci: this.bouquet.main.ci }, lite);
+  }
+
+  replay() {
+    if (!this.bouquet) return;
+    this.T = this.reduced ? DONE_AT : 0;
+    this.fall?.reset();
+    this.cardShown = this.T >= CARD_AT;
+    this.introCam = !this.reduced && !this.touched;
+    if (this.introCam || this.reduced) {
+      this.glide = 1;
+      this.refit(this.introCam);
+    } else {
+      this.from = { ...(this.cur || this.margins()) };
+      this.glide = 0;
+    }
+    this.start();
+  }
+
+  // The margins changed (the card folded away or came back): glide there.
+  reframe() {
+    if (!this.bouquet) return;
+    this.from = { ...(this.cur || this.margins()) };
+    this.glide = 0;
+    if (this.reduced || !this.running) {
+      this.glide = 1;
+      this.refit();
+      if (!this.running) this.draw(0);
+    }
+  }
+
+  start() {
+    if (this.running || this.opts.still) return;
+    this.running = true;
+    this.last = performance.now();
+    if (!document.hidden) this.renderer.setAnimationLoop(this.frame);
+  }
+  stop() {
+    this.running = false;
+    this.renderer.setAnimationLoop(null);
+  }
+
+  // Margins round the bouquet (parts of the screen). While gliding they move
+  // from where they were to what frame() gives now.
+  margins() {
+    const f = this.opts.frame;
+    if (!f) return NO_MARGIN;
+    const to = f(this.cardShown, this.w, this.h) || NO_MARGIN;
+    if (this.glide >= 1 || !this.from) return to;
+    const a = this.from, k = easeInOutCubic(clamp(this.glide, 0, 1));
+    return { top: lerp(a.top, to.top, k), bottom: lerp(a.bottom, to.bottom, k), left: lerp(a.left, to.left, k), right: lerp(a.right, to.right, k) };
+  }
+
+  // How big the finished bouquet looks from the camera's height, and the point
+  // to turn round: the middle of the box, moved so the bouquet sits centred.
+  measure() {
+    const el = this.elev ?? 0.17, { box, seen } = this.bouquet.measure(el);
+    const c = box.getCenter(new THREE.Vector3()), up = new THREE.Vector3(0, Math.cos(el), -Math.sin(el));
+    this.fit.box = box;
+    this.fit.tall = seen.max.y - seen.min.y;
+    this.fit.centre = c.addScaledVector(up, (seen.min.y + seen.max.y) / 2 - c.dot(up));
+  }
+
+  // Keep the whole bouquet inside its part of the screen.
+  refit(jump = false, m = this.margins()) {
+    this.cur = m;
+    const cam = this.camera, W = this.w, H = this.h, a = W / H, t = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    const box = this.fit.box, el = this.elev ?? 0.17, tall = this.fit.tall;
+    // it turns, so use the widest side (the tips of side sprigs may leave the screen)
+    const half = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z) * 0.8;
+    const hf = Math.max(0.25, 1 - m.top - m.bottom), wf = Math.max(0.25, 1 - m.left - m.right);
+    const old = this.fit.d;
+    this.fit.d = Math.max((tall / (2 * t * hf)) * 1.06, (half / (t * a * wf)) * 1.02);
+    this.fit.target.copy(this.fit.centre);
+    // move the picture so the bouquet sits in the middle of its part of the screen
+    cam.aspect = a;
+    cam.setViewOffset(W, H, -((m.left - m.right) / 2) * W, -((m.top - m.bottom) / 2) * H, W, H);
+    cam.updateProjectionMatrix();
+    this.rim.position.set(-2.4, 2.2, -(this.fit.d + 3));
+    const c = this.controls;
+    if (c) {
+      c.target.copy(this.fit.target);
+      c.minDistance = this.fit.d * 0.45;
+      c.maxDistance = this.fit.d * 1.6;
+    }
+    if (jump || !old) this.placeCamera(0, el, this.fit.d);
+    else {
+      const off = cam.position.clone().sub(this.fit.target), len = off.length() || 1;
+      cam.position.copy(this.fit.target).addScaledVector(off.divideScalar(len), len * (this.fit.d / old));
+      cam.lookAt(this.fit.target);
+    }
+  }
+  placeCamera(az, el, dist) {
+    this.camera.position.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(dist).add(this.fit.target);
+    this.camera.lookAt(this.fit.target);
+  }
+
+  // the camera swings round to the front while the flowers open
+  introCamera() {
+    if (!this.introCam) return;
+    if (this.touched) {
+      this.introCam = false;
+      return;
+    }
+    if (this.T >= 4.6) this.introCam = false; // land exactly on the front view
+    const e = easeInOutCubic(clamp(this.T / 4.6, 0, 1)), el = this.elev ?? 0.17;
+    this.placeCamera(lerp(-0.65, 0, e), lerp(el - 0.13, el, e), this.fit.d * lerp(1.16, 1, e));
+  }
+
+  pose() {
+    this.bouquet.update(this.T, this.time);
+    this.fall?.update(this.T, this.time);
+  }
+
+  drawNormals() {
+    const b = this.bouquet, L = LOOK3D[this.look];
+    this.bg.mesh.visible = false;
+    if (this.fall) this.fall.mesh.visible = L.inkW <= 1.4;
+    const skip = L.inkW > 1.4 ? [...b.noInk, ...b.thin] : b.noInk;
+    for (const m of skip) m.visible = false;
+    const r = this.renderer;
+    this.scene.overrideMaterial = this.normalMat;
+    r.setRenderTarget(this.normalRT);
+    r.setClearColor(0x000000, 0);
+    r.clear();
+    r.render(this.scene, this.camera);
+    r.setRenderTarget(null);
+    r.setClearColor(0x000000, 1);
+    this.scene.overrideMaterial = null;
+    this.bg.mesh.visible = true;
+    if (this.fall) this.fall.mesh.visible = true;
+    for (const m of skip) m.visible = true;
+  }
+
+  draw(dt) {
+    this.renderer.getDrawingBufferSize(this.size);
+    this.bg.update(this.time, this.controls ? this.controls.getAzimuthalAngle() : 0, this.size.x, this.size.y, this.renderer.getPixelRatio());
+    this.finalPass.uniforms.uTime.value = this.time;
+    if (LOOK3D[this.look].ink) this.drawNormals();
+    this.composer.render(dt);
+  }
+
+  frame(now) {
+    let dt = (now - this.last) / 1000;
+    this.last = now;
+    // a hidden tab stops the loop (onVis), so a long frame is a slow phone or a
+    // hitch: it still counts, but never more than a tenth of a second
+    const gap = dt > 1;
+    dt = Math.min(Math.max(dt, 0), 0.1);
+    this.T += dt;
+    this.time += dt;
+    this.introCamera();
+    this.pose();
+    if (!this.cardShown && this.T >= CARD_AT) {
+      this.from = { ...(this.cur || this.margins()) };
+      this.cardShown = true;
+      this.glide = 0;
+      this.opts.onCard?.();
+    }
+    if (this.glide < 1) {
+      this.glide = Math.min(1, this.glide + dt / 1.1);
+      this.refit();
+    }
+    const c = this.controls;
+    if (c) {
+      c.autoRotate = !this.reduced && this.T > ROTATE_AT && now - this.lastTouch > 7000;
+      c.update(dt);
+    }
+    this.draw(dt);
+    this.watch(now, gap);
+  }
+
+  // drop quality if the device struggles (only ever downwards)
+  watch(now, gap) {
+    const m = this.meter;
+    if (this.T < 2.5 || document.hidden || gap) {
+      m.t0 = now;
+      m.n = 0;
+      return;
+    }
+    m.n++;
+    if (now - m.t0 < 2500) return;
+    const fps = (m.n * 1000) / (now - m.t0);
+    m.t0 = now;
+    m.n = 0;
+    this.fps = fps;
+    // below 26 fps only: phones in battery saver hold a steady 30 and look fine there
+    if (fps < 26 && this.tier < TIERS.length - 1) {
+      this.tier++;
+      this.renderer.setPixelRatio(this.pr());
+      this.renderer.setSize(this.w, this.h, false);
+      this.buildPost();
+    }
+  }
+
+  resize() {
+    const w0 = this.w, h0 = this.h;
+    this.measureCanvas();
+    if (w0 === this.w && h0 === this.h) return;
+    this.renderer.setPixelRatio(this.pr());
+    this.renderer.setSize(this.w, this.h, false);
+    this.renderer.getDrawingBufferSize(this.size);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(this.w, this.h);
+    this.normalRT.setSize(this.size.x, this.size.y);
+    this.sizeUniforms();
+    if (this.bouquet) this.refit();
+    if (!this.running && this.bouquet && !this.opts.still) this.draw(0);
+  }
+
+  // The finished bouquet as a picture, w x h pixels (a phone wallpaper, a card).
+  // margins: room to leave round it; front: turn to the front view.
+  capture(w, h, { margins = { top: 0.2, bottom: 0.08, left: 0.06, right: 0.06 }, type = 'image/jpeg', quality = 0.92, front = false } = {}) {
+    if (!this.bouquet) return null;
+    const r = this.renderer, saved = { dpr: r.getPixelRatio(), w: this.w, h: this.h, T: this.T, pos: this.camera.position.clone(), d: this.fit.d };
+    const loop = this.running;
+    this.stop();
+    r.setPixelRatio(1);
+    r.setSize(w, h, false);
+    this.w = w;
+    this.h = h;
+    this.composer.setPixelRatio(1);
+    this.composer.setSize(w, h);
+    this.normalRT.setSize(w, h);
+    this.sizeUniforms();
+    this.T = Math.max(this.T, DONE_AT);
+    this.pose();
+    const dir = this.camera.position.clone().sub(this.fit.target).normalize();
+    this.refit(true, margins);
+    if (!front) this.camera.position.copy(this.fit.target).addScaledVector(dir, this.fit.d);
+    this.camera.lookAt(this.fit.target);
+    this.draw(0);
+    let url = null;
+    try {
+      url = this.canvas.toDataURL(type, quality);
+    } catch (e) {
+      /* a lost context gives nothing */
+    }
+    if (this.opts.still) return url;
+    // put everything back
+    r.setPixelRatio(saved.dpr);
+    this.w = saved.w;
+    this.h = saved.h;
+    r.setSize(this.w, this.h, false);
+    r.getDrawingBufferSize(this.size);
+    this.composer.setPixelRatio(saved.dpr);
+    this.composer.setSize(this.w, this.h);
+    this.normalRT.setSize(this.size.x, this.size.y);
+    this.sizeUniforms();
+    this.T = saved.T;
+    this.fit.d = saved.d;
+    this.refit(true);
+    this.camera.position.copy(saved.pos);
+    this.controls?.update();
+    this.pose();
+    if (loop) this.start();
+    else this.draw(0);
+    return url;
+  }
+
+  // For pictures without an animation loop (the gallery): build, draw, return.
+  picture(spec, w, h, opts = {}) {
+    this.spec = spec;
+    this.disposeBouquet();
+    this.bouquet = buildBouquet(spec, { detail: 1 });
+    this.scene.add(this.bouquet.root);
+    this.fall = null;
+    this.setLook(is3d(spec.look) ? spec.look : 'real');
+    this.applyMaterials();
+    const main = mainFlower(spec);
+    this.bg.set(backgroundOf(spec), colourOf(main.kind, main.colour).mid);
+    this.elev = this.bouquet.elevation;
+    this.measure();
+    this.T = DONE_AT;
+    this.time = 2;
+    this.pose();
+    return this.capture(w, h, { margins: { top: 0.06, bottom: 0.05, left: 0.06, right: 0.06 }, quality: 0.85, front: true, ...opts });
+  }
+
+  disposeBouquet() {
+    if (this.bouquet) {
+      this.scene.remove(this.bouquet.root);
+      this.bouquet.dispose();
+      this.bouquet = null;
+    }
+    if (this.fall) {
+      this.scene.remove(this.fall.mesh);
+      this.fall.dispose();
+      this.fall = null;
+    }
+  }
+
+  dispose() {
+    this.stop();
+    document.removeEventListener('visibilitychange', this.onVis);
+    this.canvas.removeEventListener('webglcontextlost', this.onLost);
+    this.ro?.disconnect();
+    this.controls?.dispose();
+    this.disposeBouquet();
+    this.bank.dispose();
+    this.bg.dispose();
+    this.normalMat.dispose();
+    this.envTex.dispose();
+    this.composer.dispose();
+    this.normalRT.dispose();
+    this.bloomPass.dispose();
+    this.renderer.dispose();
+  }
+}
+
+export { FLOWERS };

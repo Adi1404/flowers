@@ -18,7 +18,7 @@ const LAST = [
 const q = s => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
 const PY = [
-  c => `# day ${c.n} · for ${c.her}
+  c => `# ${c.tag} · for ${c.her}
 # ${c.plural} mean ${c.meaning}
 import numpy as np
 from garden import Bouquet, Stem
@@ -35,7 +35,7 @@ for i in range(${c.stems}):
 b.bloom(slowly=True)
 print(f"${q(c.last)}")`,
 
-  c => `# day ${c.n} · ${c.her}
+  c => `# ${c.tag} · ${c.her}
 # ${c.plural}: ${c.meaning}
 import random
 chars = list("${q(c.chars)}{}()[]<>=+*;:")
@@ -49,7 +49,7 @@ for y, x in canvas.cells():
 canvas.show()
 print("${q(c.last)}")`,
 
-  c => `# day ${c.n} · for ${c.her}
+  c => `# ${c.tag} · for ${c.her}
 # ${c.label}: ${c.meaning}
 from garden import Stem
 
@@ -64,7 +64,7 @@ send(flower, to="${q(c.her)}")  # ${q(c.last)}`,
 ];
 
 const JS = [
-  c => `// day ${c.n} · for ${c.her}
+  c => `// ${c.tag} · for ${c.her}
 // ${c.plural} mean ${c.meaning}
 const threads = [];
 for (const petal of ${c.id}.petals()) {
@@ -78,7 +78,7 @@ for (const petal of ${c.id}.petals()) {
 stitch(threads, { slowly: true });
 whisper("${q(c.her)}", "${q(c.last)}");`,
 
-  c => `// day ${c.n} · ${c.her}
+  c => `// ${c.tag} · ${c.her}
 const ${c.id} = new Flower("${c.label}", "${c.palette}");
 ${c.id}.rim.fur({ length: 3.8, light: "white" });
 ${c.id}.threads(${c.threads});
@@ -90,7 +90,7 @@ for (let t = 0; t <= 1; t += 1 / 600) {
 // ${c.meaning}
 // ${c.last}`,
 
-  c => `// day ${c.n} · for ${c.her}
+  c => `// ${c.tag} · for ${c.her}
 // ${c.label}: ${c.meaning}
 const branch = grow({ from: "soil", to: "light" });
 for (const twig of branch.twigs(${c.twigs})) {
@@ -106,7 +106,7 @@ export function codeFor(plan, scene, her) {
   const first = sp.layers[0] || { n: 5 };
   const name = her && her.trim() ? her.trim() : 'you';
   const c = {
-    n: plan.n, her: name,
+    n: plan.n, tag: plan.tag || `day ${plan.n}`, her: name,
     label: sp.label, plural: sp.plural, meaning: sp.meaning,
     id: sp.label.replace(/[^a-z]/gi, '').toLowerCase() || 'flower',
     palette: scene.pal.name,

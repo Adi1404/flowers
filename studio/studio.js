@@ -1,34 +1,37 @@
-// The studio: Aditya's side of the garden. Opens with his own passphrase,
-// edits any day's note and flower, the notes that take turns, special days and
-// settings, then saves the re-encrypted vault to this laptop or to GitHub.
+// The studio: his side. Opens with his own passphrase; makes bouquets with
+// a live 3D preview, keeps the message library and the settings, then saves the
+// re-encrypted vault to this laptop or to GitHub.
 
 import { unlock, openVault, reseal, makeLocks, toB64, fromB64, normalizeAnswer } from '../assets/js/vault.js';
-import { planFor, fillNote, pinOf } from '../assets/js/plan.js';
-import { SPECIES, ORDER } from '../assets/js/species.js';
-import { paintDay } from '../assets/js/still.js';
-import { todayYmd, dayIndex, addDays, isValidYmd, longDate, shortDate, weekday, pad2 } from '../assets/js/calendar.js';
+import {
+  FLOWERS, FLOWER_ORDER, MAX_ROWS, MAX_FLOWERS, LOOKS, LOOK_ORDER, is3d, ARRANGEMENTS, ARRANGEMENT_ORDER, WRAPS, WRAP_ORDER,
+  RIBBONS, RIBBON_ORDER, BACKGROUNDS, BACKGROUND_ORDER, GREENS, GREEN_AMOUNTS, TUNES, colourOf, maxOf, newId, localIso, isLocalIso,
+  defaultGreens, newBouquet, normalize, describe, mainFlower, PRESETS, surprise,
+} from '../assets/bouquet/catalog.js';
+import { upgrade, whenOf, titleOf, meaningOf, fill, signOf, plan2d, whenText, numberOf } from '../assets/js/gifts.js';
+import { MOODS, MOOD_ORDER, mergeLibrary, notesToLibrary, isSame } from '../assets/js/library.js';
+import { MusicBox } from '../assets/bouquet/music.js';
+import { FlatStage, paintPlan } from '../assets/js/flat.js';
 
-const $ = id => document.getElementById(id);
+const $ = (id) => document.getElementById(id);
 const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
-const clone = o => JSON.parse(JSON.stringify(o));
-// Until Day 1 is chosen, her page counts today as day 1. The studio previews the same way.
-const eff = (data = S.data) => (isValidYmd(data.start) ? data : { ...data, start: todayYmd() });
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-const STYLE_NAME = { glyph: 'code-text', silk: 'silk' };
-const COMP_NAME = { wrapped: 'wrapped bouquet', loose: 'loose bunch', single: 'single stem', branch: 'branch' };
-const KINDS = [
-  ['first', 'day one'], ['day', 'a day number (like day 100)'], ['birthday', 'her birthday'],
-  ['anniversary', 'your anniversary'], ['festival', 'every year on a date'], ['date', 'one date only'],
-];
-const DEFAULT_NOTES = {
-  birthday: 'Happy birthday, {her}!\nThe world got a lot better the day you arrived. Today the whole garden is gold, just for you.\nMake a wish. I\'ll work on making it come true.',
-  anniversary: 'Happy anniversary.\nAnother year of you and me. I\'d choose every day of it again, the easy ones and the hard ones.\nHere\'s to all the years still coming.',
-};
+const query = new URLSearchParams(location.search);
+// A test vault, only on this computer: ?vault=lab/test-vault.json. Nothing is saved
+// and its key is kept apart from the real one.
+const testVault = isLocal && /^lab\/[\w.-]+\.json$/.test(query.get('vault') || '') ? query.get('vault') : '';
+const sfx = testVault ? '.test' : '';
+const VAULT_URL = testVault ? `../${testVault}` : '../data/vault.json';
 const GH_KEY = 'garden.gh';
-const SESSION_KEY = 'garden.studio';
+const SESSION_KEY = `garden.studio${sfx}`;
+const KEY = `garden.key${sfx}`;
+const PREVIEW = 'garden.preview';
+const SITE = isLocal ? 'https://cookie.adityapatel.tech' : location.origin;
+const narrow = matchMedia('(max-width: 1099px)');
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const idle = (fn) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 1200 }) : setTimeout(fn, 200));
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-const S = { vault: null, raw: null, data: null, original: null, meta: null, sel: null, dirty: false };
+const S = { vault: null, raw: null, data: null, original: null, meta: null, dirty: false, sel: null, migrated: 0 };
 
 // ---------- small helpers ----------
 function h(tag, attrs = {}, kids = []) {
@@ -37,25 +40,22 @@ function h(tag, attrs = {}, kids = []) {
     if (v == null || v === false) continue;
     if (k === 'class') el.className = v;
     else if (k === 'text') el.textContent = v;
+    else if (k === 'style') el.style.cssText = v;
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v === true ? '' : v);
   }
   for (const kid of [].concat(kids)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   return el;
 }
+const btn = (text, onclick, cls = 's-btn', attrs = {}) => h('button', { type: 'button', class: cls, text, onclick, ...attrs });
 
-function select(options, value, onChange, attrs = {}) {
+function dropdown(options, value, onChange, attrs = {}) {
   const s = h('select', attrs);
   for (const [v, label] of options) s.append(h('option', { value: v, text: label }));
   s.value = value ?? '';
   s.addEventListener('change', () => onChange(s.value));
   return s;
 }
-
-const labelled = (text, control) => h('label', {}, [text, control]);
-const palettesOf = key => SPECIES[key].palettes.map((p, i) => [String(i), p.name]);
-const palAt = (key, i) => { const P = SPECIES[key].palettes; return P[((i % P.length) + P.length) % P.length]; };
-const flowerOptions = autoLabel => [['', autoLabel], ...ORDER.map(k => [k, SPECIES[k].plural])];
 
 let toastTimer = 0;
 function toast(text) {
@@ -85,11 +85,13 @@ function markClean() {
   $('dirtyDot').hidden = true;
   updatePubStatus();
 }
-window.addEventListener('beforeunload', e => {
-  if (S.dirty) { e.preventDefault(); e.returnValue = ''; }
+window.addEventListener('beforeunload', (e) => {
+  if (S.dirty && !testVault) { e.preventDefault(); e.returnValue = ''; }
 });
 
-function normalize(d) {
+// Any vault data -> what the studio works on: the first version's fields kept
+// as they are, plus bouquets and the message library.
+function prepare(d) {
   d.notes ||= [];
   d.special ||= [];
   d.custom ||= {};
@@ -98,18 +100,21 @@ function normalize(d) {
   if (d.her == null) d.her = 'you';
   if (d.from == null) d.from = '';
   d.rev ||= 0;
-  return d;
+  const up = upgrade(d);
+  up.library = mergeLibrary(up.library.length ? up.library : notesToLibrary(up.notes));
+  return up;
 }
 
 // ---------- opening the studio ----------
 async function boot() {
+  if (testVault) $('testBadge').hidden = false;
   try {
-    const res = await fetch('../data/vault.json', { cache: 'no-store' });
+    const res = await fetch(VAULT_URL, { cache: 'no-store' });
     if (!res.ok) throw new Error(String(res.status));
     S.vault = await res.json();
   } catch {
-    $('sLockTitle').textContent = 'The garden file is missing.';
-    $('sLockHint').textContent = 'data/vault.json could not be loaded.';
+    $('sLockTitle').textContent = 'The bouquets file is missing.';
+    $('sLockHint').textContent = `${VAULT_URL.replace('../', '')} could not be loaded.`;
     $('sLockForm').hidden = true;
     return;
   }
@@ -125,7 +130,7 @@ async function boot() {
   }
   setTimeout(() => $('sLockA').focus(), 300);
   let busy = false;
-  $('sLockForm').addEventListener('submit', async e => {
+  $('sLockForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const value = $('sLockA').value;
     if (busy || !value.trim()) return;
@@ -150,13 +155,16 @@ async function boot() {
 async function open(raw) {
   const data = await openVault(S.vault, raw);
   S.raw = raw;
-  S.data = normalize(data);
+  const had = Array.isArray(data.bouquets);
+  S.data = prepare(data);
+  S.migrated = had ? 0 : S.data.bouquets.length;
   S.original = clone(S.data);
+  if (!had) S.original.bouquets = []; // so the moved-over days count as new until saved
   S.meta = { question: S.vault.question || '', hint: S.vault.hint || '', answerType: S.vault.answerType || 'text' };
   try {
     sessionStorage.setItem(SESSION_KEY, toB64(raw));
     localStorage.setItem('garden.author', '1');
-    localStorage.setItem('garden.key', toB64(raw));
+    localStorage.setItem(KEY, toB64(raw));
   } catch { /* storage blocked: the studio still works for this visit */ }
   $('sLock').hidden = true;
   $('app').hidden = false;
@@ -164,14 +172,22 @@ async function open(raw) {
 }
 
 function start() {
+  // the sticky parts sit just under the top bar, however tall it wraps
+  const top = document.querySelector('.s-top');
+  const setTop = () => document.documentElement.style.setProperty('--top-h', `${Math.ceil(top.getBoundingClientRect().height)}px`);
+  setTop();
+  if (window.ResizeObserver) new ResizeObserver(setTop).observe(top);
   for (const b of document.querySelectorAll('.s-tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
-  setupNotes();
+  setupBouquets();
+  setupLibrary();
   setupSettings();
   setupPublish();
-  $('addSpecial').addEventListener('click', addSpecial);
-  renderDayList();
-  const { start: st, today } = range();
-  selectDay(today >= st ? today : st, false);
+  setupDialogs();
+  renderList();
+  const first = sorted()[0];
+  if (first) select(first.id, { play: false, view: narrow.matches ? 'list' : 'edit' });
+  else renderEditor();
+  if (S.migrated) markDirty();
   updateBanner();
   updatePubStatus();
 }
@@ -179,14 +195,14 @@ function start() {
 function showTab(tab) {
   for (const b of document.querySelectorAll('.s-tabs button')) b.classList.toggle('on', b.dataset.tab === tab);
   for (const p of document.querySelectorAll('.s-panel')) p.hidden = p.dataset.panel !== tab;
-  if (tab === 'days') {
-    const { start } = range();
-    if (!S.sel || S.sel < start) S.sel = start;
-    renderDayList();
-    renderEditor(S.sel);
+  if (tab === 'bouquets') {
+    renderList();
+    if (cur()) { renderEditor(); showPreview(false); }
+  } else {
+    P.stage?.stop();
+    P.flat?.stop();
   }
-  if (tab === 'notes') renderNotes();
-  if (tab === 'special') renderSpecials();
+  if (tab === 'messages') renderLib();
   if (tab === 'settings') fillSettings();
   if (tab === 'publish') updatePubStatus();
   window.scrollTo(0, 0);
@@ -196,349 +212,773 @@ function updateBanner() {
   const b = $('sBanner');
   b.textContent = '';
   const items = [];
-  if (!S.vault.authorLocks?.length) items.push(['Her answer still opens this studio. Choose your own passphrase in settings.', 'setPass']);
-  if (!isValidYmd(S.data.start)) items.push(['Day 1 is not set yet.', 'setStart']);
-  for (const [text, focus] of items) {
-    b.append(h('span', { text }), h('button', {
-      type: 'button', class: 's-btn s-quiet', text: 'fix it →',
-      onclick: () => { showTab('settings'); $(focus).focus(); },
-    }), h('br'));
+  if (!S.vault.authorLocks?.length) items.push(['Her answer still opens this studio. Choose your own passphrase in settings.', () => { showTab('settings'); $('setPass').focus(); }]);
+  if (S.migrated) {
+    items.push([`Your first ${S.migrated === 1 ? 'flower is' : `${S.migrated} flowers are`} now in the bouquet list, with the same flower and note she saw. Keep, change or delete them, then publish once to save it.`, null]);
+  }
+  for (const [text, fix] of items) {
+    b.append(h('p', {}, [text, fix ? btn('fix it →', fix, 's-btn s-quiet') : null]));
   }
   b.hidden = !items.length;
 }
 
-function updatePubStatus() {
-  const el = $('pubStatus');
-  if (el) el.textContent = S.dirty ? 'You have changes that are not saved yet.' : 'Nothing waiting to be saved.';
-}
+// ---------- the bouquet list ----------
+const byId = (id) => S.data.bouquets.find((x) => x.id === id);
+const cur = () => byId(S.sel);
+const sorted = () => [...S.data.bouquets].sort((a, b) => (b.draft ? 1 : 0) - (a.draft ? 1 : 0) || whenOf(b).localeCompare(whenOf(a)) || b.created.localeCompare(a.created));
+// she has it already: it was in the last saved version (the first flowers always were)
+const published = (b) => !!b.legacy || S.original.bouquets.some((x) => x.id === b.id && !x.draft);
 
-// ---------- days ----------
-function range() {
-  const today = todayYmd();
-  const start = isValidYmd(S.data.start) ? S.data.start : today;
-  const last = addDays(start > today ? start : today, 120);
-  return { start, today, last };
-}
-
-function renderDayList() {
-  const list = $('dayList');
-  const keep = list.scrollTop;
-  list.textContent = '';
-  const { start, today, last } = range();
-  let month = '';
-  for (let d = start; d <= last; d = addDays(d, 1)) {
-    const m = d.slice(0, 7);
-    if (m !== month) {
-      month = m;
-      list.append(h('p', { class: 's-month', text: `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}` }));
-    }
-    list.append(dayRow(d, today));
+function statusOf(b, now = localIso()) {
+  if (b.draft) return { text: 'draft · she can\'t see it', tags: [['draft', 'draft']] };
+  if (b.openAt && b.openAt > now) {
+    return { text: `opens ${whenText(b.openAt, { time: true })}`, tags: [['later', 'scheduled'], ...(b.tease === false ? [['secret', 'secret']] : [])] };
   }
-  list.scrollTop = keep;
+  if (!published(b)) return { text: 'goes to her when you publish', tags: [['new', 'not published']] };
+  return { text: `${b.legacy ? `day ${b.legacy.n} · ` : ''}${whenText(whenOf(b))}`, tags: [] };
 }
 
-function dayRow(d, today = todayYmd()) {
-  const p = planFor(eff(), d);
-  const sp = SPECIES[p.species];
-  const pal = palAt(p.species, p.paletteIndex);
-  const tags = [];
-  if (d === today) tags.push(['today', 'today']);
-  if (S.data.custom[d]) tags.push(['custom', 'yours']);
-  if (p.special) tags.push(['special', p.special.title || 'special']);
-  const b = h('button', {
-    type: 'button', 'data-date': d,
-    class: `s-day${d === S.sel ? ' sel' : ''}${d === today ? ' today' : ''}${d < today ? ' past' : ''}`,
-  }, [
-    h('span', { class: 'dn', text: `day ${p.n}` }),
-    h('span', { class: 'dd', text: `${weekday(d).slice(0, 3).toLowerCase()} · ${shortDate(d).toLowerCase()}` }),
-    h('span', { class: 'tags' }, tags.map(([c, t]) => h('span', { class: `tag ${c}`, text: t }))),
-    h('span', { class: 'df' }, [h('i', { style: `background:${pal.mid}` }), sp.plural, ' ', h('em', { text: STYLE_NAME[p.style] })]),
+function itemFor(b) {
+  const st = statusOf(b);
+  const img = h('img', { alt: '', class: 'thumb-wait', 'data-id': b.id, width: 52, height: 65 });
+  queueThumb(img);
+  return h('button', { type: 'button', class: `bq-item${b.id === S.sel ? ' sel' : ''}`, 'data-id': b.id, onclick: () => select(b.id, { play: true, view: 'edit' }) }, [
+    img,
+    h('b', { text: titleOf(b) }),
+    h('span', { class: 'when', text: st.text }),
+    h('span', { class: 'tags' }, [h('i', { class: 'tag', text: LOOKS[b.look].label.toLowerCase() }), ...st.tags.map(([c, t]) => h('i', { class: `tag ${c}`, text: t }))]),
   ]);
-  b.addEventListener('click', () => selectDay(d, true));
-  return b;
 }
 
-function refreshRows(d) {
-  for (const k of [-1, 0, 1]) {
-    const date = addDays(d, k);
-    const old = document.querySelector(`.s-day[data-date="${date}"]`);
-    if (old) old.replaceWith(dayRow(date));
+function renderList() {
+  const ol = $('bqList');
+  ol.textContent = '';
+  const list = sorted();
+  if (!list.length) {
+    ol.append(h('li', { class: 'bq-empty', text: 'No bouquets yet. Make the first one.' }));
+    return;
   }
+  for (const b of list) ol.append(h('li', {}, itemFor(b)));
 }
 
-function selectDay(d, scroll) {
-  S.sel = d;
-  for (const r of document.querySelectorAll('.s-day')) r.classList.toggle('sel', r.dataset.date === d);
-  renderEditor(d);
-  if (scroll && matchMedia('(max-width: 979px)').matches) $('dayEditor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+function refreshItem(id) {
+  const b = byId(id), old = document.querySelector(`.bq-item[data-id="${id}"]`);
+  if (!b || !old) return renderList();
+  old.replaceWith(itemFor(b));
 }
 
-function withoutCustom(d) {
-  const custom = { ...S.data.custom };
-  delete custom[d];
-  return eff({ ...S.data, custom });
+function select(id, { play = false, view = 'edit' } = {}) {
+  S.sel = id;
+  for (const el of document.querySelectorAll('.bq-item')) el.classList.toggle('sel', el.dataset.id === id);
+  $('bqPanel').dataset.view = view;
+  renderEditor();
+  if (narrow.matches && view === 'list') clearPreview();
+  else showPreview(play);
+  if (narrow.matches && view === 'edit') window.scrollTo(0, 0);
 }
 
-function setCustom(d, patch) {
-  const c = { ...(S.data.custom[d] || {}), ...patch };
-  for (const k of Object.keys(c)) if (c[k] === '' || c[k] == null) delete c[k];
-  if (c.l && !c.t) delete c.l;
-  if (Object.keys(c).length) S.data.custom[d] = c;
-  else delete S.data.custom[d];
+// A new one starts as a draft, so trying things out never sends anything.
+// "send it to her" takes it out of drafts.
+function addBouquet(b) {
+  b = normalize({ ...b, draft: true });
+  S.data.bouquets.push(b);
   markDirty();
+  renderList();
+  select(b.id, { play: true, view: 'edit' });
+  toast('a new bouquet (a draft until you send it)');
 }
 
-let previewTimer = 0;
-function schedulePreview(cv, d) {
-  clearTimeout(previewTimer);
-  previewTimer = setTimeout(() => {
-    try { paintDay(cv, eff(), d, { cell: 5, density: 0.4 }); } catch (e) { console.warn(e); }
-  }, 120);
+// ---------- making one ----------
+// what decides the picture (the message and the date don't)
+const visualKey = (b) => JSON.stringify([b.look, b.flowers, b.greens, b.arrangement, b.wrap, b.ribbon, b.background, b.petals]);
+// what the first version's exact flower (legacy) stands for
+const legacyKey = (b) => JSON.stringify([b.flowers, b.arrangement, b.wrap, b.ribbon]);
+
+// Change the selected bouquet. form: draw the form again (not while typing);
+// order: the list order may change.
+function edit(fn, { form = true, order = false } = {}) {
+  const i = S.data.bouquets.findIndex((x) => x.id === S.sel);
+  if (i < 0) return;
+  const before = S.data.bouquets[i];
+  const b = clone(before);
+  fn(b);
+  if (b.legacy && legacyKey(b) !== legacyKey(before)) delete b.legacy; // he made it his own
+  const after = normalize(b);
+  S.data.bouquets[i] = after;
+  markDirty();
+  if (order) renderList();
+  else refreshItem(after.id);
+  if (form) renderEditor();
+  updateCard();
+  if (visualKey(after) !== visualKey(before)) schedulePreview();
 }
 
-function renderEditor(d) {
-  const box = $('dayEditor');
-  box.textContent = '';
-  if (!d) return;
-  const today = todayYmd();
-  const p = planFor(eff(), d);
-  const auto = planFor(withoutCustom(d), d);
-  const c = S.data.custom[d] || {};
-  const pal = palAt(p.species, p.paletteIndex);
+const sec = (title, kids, note) => h('section', { class: 'sec' }, [h('h4', {}, [title, note ? h('small', { text: note }) : null]), ...[].concat(kids)]);
 
-  const status = d === today ? 'today' : d < today ? 'she has seen this day' : `in ${dayIndex(today, d) - 1} day${dayIndex(today, d) - 1 === 1 ? '' : 's'}`;
-  box.append(h('div', { class: 'ed-head' }, [h('h3', { text: longDate(d) }), h('p', { text: `day ${p.n} · ${status}` })]));
+function tiles(items, value, onPick, { disabled = () => false } = {}) {
+  return h('div', { class: 'tiles' }, items.map(([k, label, blurb]) => h('button', {
+    type: 'button', class: 'tile', 'aria-pressed': String(k === value), disabled: disabled(k), onclick: () => k !== value && onPick(k),
+  }, [h('b', { text: label }), blurb ? h('span', { text: blurb }) : null])));
+}
 
-  const cv = h('canvas', { width: 360, height: 450, 'aria-label': 'preview of this day' });
-  const fig = h('figure', { class: 'ed-preview' }, [
-    cv,
-    h('figcaption', { text: `${pal.name} ${SPECIES[p.species].plural}, ${STYLE_NAME[p.style]}, ${COMP_NAME[p.composition] || p.composition}` }),
-    h('a', { class: 's-btn s-quiet', href: `../?date=${d}`, target: '_blank', rel: 'noopener', text: 'open her page for this day ↗' }),
+function swatch(colors, label, pressed, onclick, { dot = false, title } = {}) {
+  const bg = colors.length === 1 ? colors[0] : `conic-gradient(${colors.map((c, i) => `${c} ${(i / colors.length) * 360}deg ${((i + 1) / colors.length) * 360}deg`).join(', ')})`;
+  return h('button', { type: 'button', class: `sw${dot ? ' dot' : ''}`, 'aria-pressed': String(pressed), title: title || label, 'aria-label': label, onclick }, [h('i', { style: `background:${bg}` }), dot ? null : label]);
+}
+
+function renderEditor() {
+  const form = $('bqForm');
+  const b = cur();
+  form.textContent = '';
+  $('bqEdit').hidden = !b;
+  if (!b) return;
+  const flat = !is3d(b.look);
+  form.append(
+    secLook(b, flat),
+    secFlowers(b, flat),
+    secArrangement(b),
+    secWrap(b),
+    secScene(b, flat),
+    secCard(b),
+    secMusic(b),
+    secWhen(b),
+    secActions(b),
+  );
+  updateCard();
+}
+
+function secLook(b, flat) {
+  const main = FLOWERS[mainFlower(b).kind];
+  return sec('Look', [
+    tiles(LOOK_ORDER.map((k) => [k, LOOKS[k].label, LOOKS[k].blurb]), b.look, (k) => edit((x) => { x.look = k; })),
+    flat ? h('p', { class: 's-help', text: `${LOOKS[b.look].label} draws one kind of flower, the main one (${main.plural}), the way the first version did. The other looks show the whole bouquet in 3D.` }) : null,
   ]);
-
-  const ta = h('textarea', { rows: 4, placeholder: 'Leave empty and she gets the note below.', 'aria-label': 'your note for this day' });
-  ta.value = c.t || '';
-  const out = h('p', { class: 'ed-note-out' });
-  const showOut = () => {
-    const q = planFor(eff(), d);
-    out.textContent = '';
-    out.append(h('small', { text: q.note.src === 'custom' ? 'she will read' : `she will read (${{ special: 'special day', pinned: 'what she saw', default: 'from the notes' }[q.note.src] || 'nothing yet'})` }), fillNote(q.note.t, S.data, q) || '(no note)');
-  };
-  showOut();
-  let rowTimer = 0;
-  ta.addEventListener('input', () => {
-    setCustom(d, { t: ta.value });
-    showOut();
-    clearTimeout(rowTimer);
-    rowTimer = setTimeout(() => refreshRows(d), 400);
-  });
-
-  const effFlower = c.flower || auto.species;
-  const effStyle = c.style || auto.style;
-  const comps = [...new Set(SPECIES[effFlower].comps[effStyle])];
-  const reRender = () => { refreshRows(d); renderEditor(d); };
-  const grid = h('div', { class: 'ed-grid' }, [
-    labelled('Language of your note', select([['en', 'English'], ['hi', 'Hinglish']], c.l || 'en', v => { setCustom(d, { l: v }); })),
-    labelled('Flower', select(flowerOptions(`automatic (${SPECIES[auto.species].plural})`), c.flower || '', v => { setCustom(d, { flower: v, palette: '', comp: '' }); reRender(); })),
-    labelled('Style', select([['', `automatic (${STYLE_NAME[auto.style]})`], ['glyph', 'code-text'], ['silk', 'silk']], c.style || '', v => { setCustom(d, { style: v, comp: '' }); reRender(); })),
-    labelled('Colours', select([['', `automatic (${palAt(effFlower, planFor({ ...withoutCustom(d), custom: { [d]: { flower: effFlower, style: effStyle } } }, d).paletteIndex).name})`], ...palettesOf(effFlower)], Number.isInteger(c.palette) ? String(c.palette) : '', v => { setCustom(d, { palette: v === '' ? '' : Number(v) }); reRender(); })),
-    labelled('Arrangement', select([['', 'automatic'], ...comps.map(k => [k, COMP_NAME[k] || k])], c.comp || '', v => { setCustom(d, { comp: v }); reRender(); })),
-  ]);
-
-  const info = [];
-  if (pinOf(S.data, d) && !S.data.custom[d]) info.push('She has already seen this day. Anything you set here replaces it in her garden.');
-  if (p.special) info.push(`Special day: ${p.special.title || p.special.kind}. A note you write here replaces the special note.`);
-  const actions = h('div', { class: 's-row' }, [
-    S.data.custom[d] ? h('button', { type: 'button', class: 's-btn s-danger', text: 'reset this day', onclick: () => { delete S.data.custom[d]; markDirty(); reRender(); } }) : null,
-  ]);
-
-  box.append(h('div', { class: 'ed-body' }, [
-    fig,
-    h('div', {}, [labelled('Your note for this day', ta), out, grid, ...info.map(t => h('p', { class: 'ed-info', text: t })), actions]),
-  ]));
-  schedulePreview(cv, d);
 }
 
-// ---------- notes that take turns ----------
-function setupNotes() {
-  for (const b of document.querySelectorAll('[data-add-note]')) {
-    b.addEventListener('click', () => {
-      const top = b.dataset.addNote === 'top';
-      const note = { l: 'en', t: '' };
-      if (top) S.data.notes.unshift(note); else S.data.notes.push(note);
-      markDirty();
-      renderNotes();
-      const tas = document.querySelectorAll('#noteList textarea');
-      const ta = top ? tas[0] : tas[tas.length - 1];
-      ta?.focus();
-      ta?.scrollIntoView({ block: 'center' });
-    });
-  }
-}
-
-function nextUse(i, len) {
-  if (!isValidYmd(S.data.start)) return '';
-  const today = todayYmd();
-  const n = Math.max(1, dayIndex(S.data.start, today));
-  let k = n + ((((i - (n - 1)) % len) + len) % len);
-  if (k === 1) k += len; // day 1 has its own letter
-  return `next on ${shortDate(addDays(S.data.start, k - 1)).toLowerCase()}`;
-}
-
-function renderNotes() {
-  const list = $('noteList');
-  list.textContent = '';
-  const notes = S.data.notes;
-  const len = notes.length;
-  const n = isValidYmd(S.data.start) ? dayIndex(S.data.start, todayYmd()) : 0;
-  const nowIdx = len && n >= 1 ? (n - 1) % len : -1;
-  $('notesInfo').textContent = len
-    ? `${len} notes take turns, one a day, then start again from the top. Day 1, special days and days you wrote a note for skip their turn.`
-    : 'No notes yet. Add a few.';
-  notes.forEach((nt, i) => {
-    const ta = h('textarea', { rows: 2, 'aria-label': `note ${i + 1}` });
-    ta.value = nt.t || '';
-    ta.addEventListener('input', () => { nt.t = ta.value; markDirty(); });
-    const move = k => { const j = i + k; [notes[i], notes[j]] = [notes[j], notes[i]]; markDirty(); renderNotes(); };
-    const bar = h('div', { class: 'nbar' }, [
-      select([['en', 'English'], ['hi', 'Hinglish']], nt.l || 'en', v => { nt.l = v; markDirty(); }, { 'aria-label': 'language' }),
-      h('button', { type: 'button', class: 's-btn s-quiet', text: '↑', 'aria-label': 'move up', disabled: i === 0, onclick: () => move(-1) }),
-      h('button', { type: 'button', class: 's-btn s-quiet', text: '↓', 'aria-label': 'move down', disabled: i === len - 1, onclick: () => move(1) }),
-      h('button', {
-        type: 'button', class: 's-btn s-quiet s-danger', text: 'remove',
-        onclick: () => { if (!nt.t || confirm('Remove this note?')) { notes.splice(i, 1); markDirty(); renderNotes(); } },
-      }),
-      h('span', { class: 'when', text: i === nowIdx ? 'today' : nextUse(i, len) }),
+function secFlowers(b, flat) {
+  const single = b.arrangement === 'single';
+  const total = b.flowers.reduce((s, f) => s + f.count, 0);
+  const rows = h('div', { class: 'fl-rows' });
+  b.flowers.forEach((f, i) => {
+    const F = FLOWERS[f.kind];
+    const room = MAX_FLOWERS - total;
+    const kind = dropdown(FLOWER_ORDER.map((k) => [k, cap(FLOWERS[k].label)]), f.kind, (k) => edit((x) => {
+      x.flowers[i] = { kind: k, colour: FLOWERS[k].colours[0].name, count: single ? 1 : Math.max(1, Math.min(FLOWERS[k].count, maxOf(k), room + f.count)) };
+    }), { 'aria-label': 'which flower' });
+    const sws = h('div', { class: 'swatches' }, F.colours.map((c) => swatch([c.mid], c.name, c.name === f.colour, () => edit((x) => { x.flowers[i].colour = c.name; }))));
+    const step = (d) => edit((x) => { x.flowers[i].count = Math.max(1, Math.min(maxOf(f.kind), x.flowers[i].count + d)); });
+    const count = h('div', { class: 'fl-count' }, single ? [h('output', { text: '1' })] : [
+      h('button', { type: 'button', text: '−', 'aria-label': `fewer ${F.plural}`, disabled: f.count <= 1, onclick: () => step(-1) }),
+      h('output', { text: String(f.count) }),
+      h('button', { type: 'button', text: '+', 'aria-label': `more ${F.plural}`, disabled: f.count >= maxOf(f.kind) || room <= 0, onclick: () => step(1) }),
     ]);
-    list.append(h('li', { class: `s-note${i === nowIdx ? ' now' : ''}` }, [h('span', { class: 'ni', text: i + 1 }), bar, ta]));
+    const x = b.flowers.length > 1 ? h('button', { type: 'button', class: 'fl-x', text: '×', 'aria-label': `take out the ${F.plural}`, onclick: () => edit((y) => { y.flowers.splice(i, 1); }) }) : h('span');
+    rows.append(h('div', { class: 'fl-row' }, [kind, sws, count, x]));
   });
-}
-
-// ---------- special days ----------
-const kindOf = s => (s.kind === 'first' ? 'first' : s.day ? 'day' : s.date ? 'date' : s.kind === 'birthday' || s.kind === 'anniversary' ? s.kind : 'festival');
-const goldenOf = s => !!(s.golden || s.kind === 'birthday' || s.kind === 'anniversary');
-
-function nextOccurrence(s) {
-  const today = todayYmd();
-  const start = isValidYmd(S.data.start) ? S.data.start : null;
-  const k = kindOf(s);
-  if (k === 'first') return start;
-  if (k === 'day') return start && s.day > 0 ? addDays(start, s.day - 1) : null;
-  if (k === 'date') return isValidYmd(s.date || '') ? s.date : null;
-  if (!/^\d{2}-\d{2}$/.test(s.md || '')) return null;
-  for (let y = Number(today.slice(0, 4)); y < Number(today.slice(0, 4)) + 9; y++) {
-    const d = `${y}-${s.md}`;
-    if (isValidYmd(d) && addDays(d, 0) === d && d >= today) return d;
-  }
-  return null;
-}
-
-function mdControls(md, onChange) {
-  const [mm, dd] = /^\d{2}-\d{2}$/.test(md || '') ? md.split('-') : ['', ''];
-  const dayOpts = m => [['', 'day'], ...Array.from({ length: m ? MONTH_DAYS[Number(m) - 1] : 31 }, (_, i) => [pad2(i + 1), String(i + 1)])];
-  const dSel = select(dayOpts(mm), dd, () => fire(), { 'aria-label': 'day' });
-  const mSel = select([['', 'month'], ...MONTHS.map((m, i) => [pad2(i + 1), m])], mm, () => {
-    const keep = dSel.value;
-    dSel.textContent = '';
-    for (const [v, t] of dayOpts(mSel.value)) dSel.append(h('option', { value: v, text: t }));
-    dSel.value = [...dSel.options].some(o => o.value === keep) ? keep : '';
-    fire();
-  }, { 'aria-label': 'month' });
-  function fire() { onChange(mSel.value && dSel.value ? `${mSel.value}-${dSel.value}` : ''); }
-  return [mSel, dSel];
-}
-
-function addSpecial() {
-  S.data.special.push({ kind: 'festival', md: '', title: '', note: '' });
-  markDirty();
-  renderSpecials();
-  document.querySelector('#specialList .s-sp:last-child select')?.focus();
-}
-
-function renderSpecials() {
-  const list = $('specialList');
-  list.textContent = '';
-  S.data.special.forEach((s, i) => list.append(specialCard(s, i)));
-}
-
-function specialCard(s, i) {
-  const k = kindOf(s);
-  const card = h('div', { class: `s-sp${goldenOf(s) ? ' gold' : ''}` });
-  const redraw = () => card.replaceWith(specialCard(s, i));
-  const change = () => { markDirty(); redraw(); };
-
-  const kindSel = select(KINDS, k, v => {
-    delete s.md; delete s.day; delete s.date;
-    if (v === 'first') s.kind = 'first';
-    else if (v === 'day') { s.kind = 'day'; s.day = 100; }
-    else if (v === 'date') { s.kind = 'date'; s.date = todayYmd(); }
-    else { s.kind = v; s.md = ''; }
-    change();
-  }, { 'aria-label': 'when' });
-  const del = h('button', {
-    type: 'button', class: 's-btn s-quiet s-danger', text: 'remove',
-    onclick: () => { if (confirm('Remove this special day?')) { S.data.special.splice(i, 1); markDirty(); renderSpecials(); } },
+  const used = new Set(b.flowers.map((f) => f.kind));
+  const canAdd = !single && b.flowers.length < MAX_ROWS && total < MAX_FLOWERS;
+  const add = () => edit((x) => {
+    const friends = ['daisy', 'rose', 'carnation', 'lavender', 'cosmos', 'tulip', 'jasmine', 'hydrangea'];
+    const k = friends.find((q) => !used.has(q)) || FLOWER_ORDER.find((q) => !used.has(q)) || 'rose';
+    const left = MAX_FLOWERS - x.flowers.reduce((s, q) => s + q.count, 0);
+    x.flowers.push({ kind: k, colour: FLOWERS[k].colours[0].name, count: Math.max(1, Math.min(Math.round(FLOWERS[k].count * 0.6), left)) });
   });
-  card.append(h('div', { class: 'sp-top' }, [kindSel, del]));
+  const greens = flat ? null : h('div', { class: 'fl-greens' }, [
+    h('div', { class: 'opts' }, Object.entries(GREENS).map(([k, label]) => {
+      const cb = h('input', { type: 'checkbox' });
+      cb.checked = !!b.greens[k];
+      cb.addEventListener('change', () => edit((x) => { x.greens[k] = cb.checked; }));
+      return h('label', { class: 's-check' }, [cb, label]);
+    })),
+    h('div', { class: 's-row', style: 'margin-top:10px' }, [
+      h('span', { class: 's-help', style: 'margin:0', text: 'greenery' }),
+      h('div', { class: 'seg' }, GREEN_AMOUNTS.map(([v, label]) => h('button', {
+        type: 'button', text: label, 'aria-pressed': String(b.greens.amount === v), onclick: () => edit((x) => { x.greens.amount = v; }),
+      }))),
+    ]),
+  ]);
+  return sec('Flowers', [
+    rows,
+    h('div', { class: 'fl-foot' }, [
+      canAdd ? btn('+ add a flower', add) : null,
+      h('p', { class: 's-help', text: single ? 'A single stem is one flower.' : `${total} flower${total === 1 ? '' : 's'} in all (up to ${MAX_FLOWERS}, ${MAX_ROWS} kinds).` }),
+    ]),
+    greens,
+  ], flat ? 'only the main one shows in this look' : '');
+}
 
-  const when = h('div', { class: 'sp-when' });
-  if (k === 'first') when.append(h('p', { class: 's-help', text: 'The day her garden begins (Day 1 in settings).' }));
-  else if (k === 'day') {
-    const inp = h('input', { type: 'number', min: 1, max: 9999, 'aria-label': 'day number' });
-    inp.value = s.day || '';
-    inp.addEventListener('change', () => { s.day = Math.max(1, Math.round(Number(inp.value) || 1)); change(); });
-    when.append(labelled('Day number', inp));
-  } else if (k === 'date') {
-    const inp = h('input', { type: 'date', 'aria-label': 'date' });
-    inp.value = s.date || '';
-    inp.addEventListener('change', () => { s.date = inp.value; change(); });
-    when.append(labelled('Date', inp));
-  } else {
-    const [m, d] = mdControls(s.md, v => { s.md = v; change(); });
-    when.append(labelled('Month', m), labelled('Day', d));
-  }
-  card.append(when);
+function secArrangement(b) {
+  return sec('Arrangement', tiles(ARRANGEMENT_ORDER.map((k) => [k, ARRANGEMENTS[k].label]), b.arrangement, (k) => edit((x) => {
+    const wasSingle = x.arrangement === 'single';
+    x.arrangement = k;
+    x.greens = defaultGreens(k);
+    if (wasSingle && k !== 'single' && x.flowers.length === 1) x.flowers[0].count = FLOWERS[x.flowers[0].kind].count;
+  })));
+}
 
-  const title = h('input', { maxlength: 40, placeholder: 'e.g. happy birthday' });
-  title.value = s.title || '';
-  title.addEventListener('input', () => { s.title = title.value; markDirty(); });
-  const note = h('textarea', { rows: 3, placeholder: 'The note for this day' });
-  note.value = s.note || '';
-  note.addEventListener('input', () => { s.note = note.value; markDirty(); });
-  card.append(labelled('Words on the gold badge', title), labelled('Note', note));
+function secWrap(b) {
+  const usesWrap = b.arrangement === 'wrapped' || b.arrangement === 'box';
+  return sec('Wrap and ribbon', [
+    h('div', { class: 'swatches' }, WRAP_ORDER.map((k) => {
+      const W = WRAPS[k];
+      const colors = b.arrangement === 'box' ? [W.box] : W.sheets.map(([c]) => c).reverse();
+      return swatch(colors, W.label, k === b.wrap, () => edit((x) => { x.wrap = k; }));
+    })),
+    usesWrap ? null : h('p', { class: 's-help', text: `${ARRANGEMENTS[b.arrangement].label} has no paper; the wrap shows only in the Code and Silk looks.` }),
+    h('div', { class: 'swatches', style: 'margin-top:12px' }, RIBBON_ORDER.map((k) => swatch([RIBBONS[k].color], RIBBONS[k].label, k === b.ribbon, () => edit((x) => { x.ribbon = k; })))),
+  ], b.arrangement === 'box' ? 'the wrap colours the box' : '');
+}
 
-  const fl = s.flower && SPECIES[s.flower] ? s.flower : '';
-  const gold = h('input', { type: 'checkbox' });
-  gold.checked = goldenOf(s);
-  gold.disabled = s.kind === 'birthday' || s.kind === 'anniversary';
-  gold.addEventListener('change', () => { s.golden = gold.checked; change(); });
-  card.append(h('div', { class: 'ed-grid' }, [
-    labelled('Flower', select(flowerOptions('the day\'s usual flower'), fl, v => { if (v) s.flower = v; else delete s.flower; delete s.palette; change(); })),
-    labelled('Colours', select([['', 'automatic'], ...(fl ? palettesOf(fl) : [])], Number.isInteger(s.palette) ? String(s.palette) : '', v => { if (v === '') delete s.palette; else s.palette = Number(v); change(); })),
-    labelled('Style', select([['', 'automatic'], ['glyph', 'code-text'], ['silk', 'silk']], s.style || '', v => { if (v) s.style = v; else delete s.style; change(); })),
-    h('label', { class: 's-check' }, [gold, 'golden day']),
+function secScene(b, flat) {
+  const petals = h('input', { type: 'checkbox' });
+  petals.checked = b.petals;
+  petals.addEventListener('change', () => edit((x) => { x.petals = petals.checked; }, { form: false }));
+  return sec('Background', [
+    flat ? h('p', { class: 's-help', text: 'Code and Silk have their own dark room. These backgrounds are for the 3D looks.' }) : null,
+    tiles(BACKGROUND_ORDER.map((k) => [k, BACKGROUNDS[k].label]), b.background, (k) => edit((x) => { x.background = k; }), { disabled: () => flat }),
+    h('label', { class: 's-check', style: 'margin-top:12px' }, [petals, 'falling petals']),
+  ]);
+}
+
+function secCard(b) {
+  const title = h('input', { maxlength: 80, value: b.title, placeholder: titleOf({ ...b, title: '' }) });
+  title.addEventListener('input', () => edit((x) => { x.title = title.value; }, { form: false }));
+  const text = h('textarea', { rows: 4, maxlength: 2000, 'aria-label': 'message' });
+  text.value = b.message.text;
+  text.addEventListener('input', () => edit((x) => { x.message.text = text.value; }, { form: false }));
+  const sign = h('input', { maxlength: 60, value: b.sign, placeholder: S.data.from || 'your sign-off' });
+  sign.addEventListener('input', () => edit((x) => { x.sign = sign.value; }, { form: false }));
+  const lang = h('div', { class: 'seg' }, [['en', 'English'], ['hi', 'Hinglish']].map(([v, label]) => h('button', {
+    type: 'button', text: label, 'aria-pressed': String(b.message.lang === v), onclick: () => edit((x) => { x.message.lang = v; }),
+  })));
+  return sec('Card', [
+    h('div', { class: 'card-grid' }, [
+      h('label', {}, ['Title (empty: it names the flowers)', title]),
+      h('label', {}, ['Signed', sign]),
+    ]),
+    h('label', {}, ['Message', text]),
+    h('div', { class: 'msg-tools' }, [
+      btn('pick from your messages…', () => openPicker()),
+      btn('another one', () => {
+        const e = randomMessage(b);
+        if (e) edit((x) => { x.message = { text: e.t, lang: e.lang }; });
+      }),
+      h('span', { style: 'flex:1' }),
+      lang,
+    ]),
+    h('p', { class: 's-help', text: 'The card next to the bouquet shows it the way she will read it, with {her} and the flower names filled in.' }),
+  ]);
+}
+
+function secMusic(b) {
+  const tune = dropdown(Object.entries(TUNES), b.music, (v) => { edit((x) => { x.music = v; }, { form: false }); stopTune(); listen.textContent = '▶ listen'; listen.disabled = !v; });
+  const listen = btn(P.music?.playing ? '■ stop' : '▶ listen', () => {
+    if (P.music?.playing) { stopTune(); listen.textContent = '▶ listen'; return; }
+    playTune(cur()?.music);
+    listen.textContent = '■ stop';
+  }, 's-btn', { disabled: !b.music });
+  const song = h('input', { type: 'url', value: b.songUrl, placeholder: 'https://… (Spotify, YouTube, any link)' });
+  song.addEventListener('change', () => {
+    const v = song.value.trim();
+    if (v && !/^https:\/\/\S+$/.test(v)) { toast('the link has to start with https://'); return; }
+    edit((x) => { x.songUrl = v; }, { form: false });
+  });
+  return sec('Music', [
+    h('div', { class: 'card-grid' }, [h('label', {}, ['Music box (plays when she opens it)', tune]), h('div', { style: 'align-self:end' }, listen)]),
+    h('label', {}, ['"Our song": a link on her card (optional)', song]),
+  ]);
+}
+
+function secWhen(b) {
+  const now = localIso();
+  const mode = b.draft ? 'draft' : b.openAt ? 'at' : 'now';
+  const name = `when-${b.id}`;
+  const radio = (v, label) => {
+    const r = h('input', { type: 'radio', name, value: v });
+    r.checked = mode === v;
+    r.addEventListener('change', () => edit((x) => {
+      x.draft = v === 'draft';
+      if (v === 'at' && !x.openAt) {
+        const t = new Date(Date.now() + 864e5);
+        t.setHours(9, 0, 0, 0);
+        x.openAt = localIso(t);
+      }
+      if (v !== 'at') { x.openAt = ''; delete x.tease; }
+    }, { order: true }));
+    return h('label', { class: 's-check' }, [r, label]);
+  };
+  const at = h('input', { type: 'datetime-local', value: b.openAt || '', 'aria-label': 'opens at' });
+  at.addEventListener('change', () => {
+    if (!isLocalIso(at.value)) return;
+    edit((x) => { x.openAt = at.value; x.draft = false; }, { order: true });
+  });
+  const secret = h('input', { type: 'checkbox' });
+  secret.checked = b.tease === false;
+  secret.addEventListener('change', () => edit((x) => { if (secret.checked) x.tease = false; else delete x.tease; }, { order: true }));
+  const past = b.openAt && b.openAt <= now;
+  return sec('When she gets it', h('div', { class: 'when-grid' }, [
+    radio('now', published(b) && !b.draft && !b.openAt ? 'now (she can see it already)' : 'as soon as you publish'),
+    radio('at', 'at a time you choose'),
+    mode === 'at' ? h('div', { class: 'when-at' }, [
+      at,
+      h('label', { class: 's-check' }, [secret, 'keep it a secret until then']),
+      h('p', { class: 's-help', text: past ? 'That time has passed, so it opens as soon as it is published.' : b.tease === false ? 'Until it opens, she sees nothing of it.' : 'Until it opens, she sees a sealed envelope and a countdown.' }),
+    ]) : null,
+    radio('draft', 'keep it as a draft (she can\'t see it)'),
   ]));
+}
 
-  const next = nextOccurrence(s);
-  const n = next && isValidYmd(S.data.start) ? dayIndex(S.data.start, next) : null;
-  card.append(h('p', { class: 'sp-next', text: next ? `next: ${longDate(next)} ${next.slice(0, 4)}${n >= 1 ? ` · day ${n}` : ' · before day 1'}` : k === 'first' || k === 'day' ? 'set Day 1 in settings first' : 'pick a date' }));
-  return card;
+function secActions(b) {
+  return h('section', { class: 'sec acts' }, [
+    btn('send it to her…', () => openSend(), 's-btn s-primary'),
+    btn('make a copy', () => {
+      const { legacy, seen, tease, ...rest } = clone(b);
+      addBouquet(normalize({ ...rest, id: newId(), created: localIso(), openAt: '', draft: true }));
+    }),
+    btn('delete', () => {
+      if (!confirm(`Delete "${titleOf(b)}"?${published(b) ? ' She won\'t see it any more after you publish.' : ''}`)) return;
+      const list = sorted(), i = list.findIndex((x) => x.id === b.id);
+      S.data.bouquets = S.data.bouquets.filter((x) => x.id !== b.id);
+      const next = list[i + 1] || list[i - 1];
+      markDirty();
+      renderList();
+      if (next) select(next.id, { view: narrow.matches ? 'list' : 'edit' });
+      else { S.sel = null; renderEditor(); clearPreview(); }
+      toast('deleted');
+    }, 's-btn s-danger'),
+  ]);
+}
+
+// the card next to the picture, as she will read it
+function updateCard() {
+  const b = cur();
+  if (!b) return;
+  const n = numberOf(S.data, b);
+  $('bcWhen').textContent = statusOf(b).text;
+  $('bcTitle').textContent = titleOf(b);
+  $('bcMeaning').textContent = `── ${meaningOf(b)}`;
+  $('bcNote').textContent = fill(b.message.text, S.data, b, n);
+  const s = signOf(b, S.data);
+  $('bcSign').textContent = s ? `— ${s}` : '';
+}
+
+// ---------- the live picture ----------
+const P = { stage: null, thumb: null, flat: null, mod: null, no3d: false, timer: 0, token: 0, music: null };
+
+async function load3d() {
+  if (P.no3d) return null;
+  try {
+    P.mod ||= await import('../assets/bouquet/stage.js');
+    if (!P.mod.canDo3D()) P.no3d = true;
+  } catch (e) {
+    console.warn('3d', e);
+    P.no3d = true;
+  }
+  return P.no3d ? null : P.mod;
+}
+
+async function get3d() {
+  if (P.stage) return P.stage;
+  const m = await load3d();
+  if (!m) return null;
+  P.stage = new m.Stage3D($('bqGl'), {
+    interactive: true,
+    onLost: () => {
+      P.no3d = true;
+      P.stage = null;
+      showPreview(false);
+    },
+  });
+  // the mouse wheel scrolls the page here; drag still turns the bouquet
+  if (P.stage.controls) P.stage.controls.enableZoom = false;
+  return P.stage;
+}
+
+function schedulePreview(play = false) {
+  clearTimeout(P.timer);
+  P.timer = setTimeout(() => showPreview(play), 220);
+}
+
+async function showPreview(play = false) {
+  const b = cur();
+  if (!b || $('bqPanel').hidden) return;
+  const token = ++P.token;
+  const st = is3d(b.look) ? await get3d() : null;
+  if (token !== P.token) return;
+  $('bqBusy').hidden = false;
+  if (st) {
+    P.flat?.stop();
+    $('bqFlat').hidden = true;
+    $('bqGl').hidden = false;
+    const az = !play && st.touched && st.controls ? st.controls.getAzimuthalAngle() : null;
+    await st.show(b, { play });
+    if (token !== P.token) return;
+    if (az != null) {
+      st.placeCamera(az, st.elev, st.fit.d);
+      st.controls.update();
+    }
+  } else {
+    P.stage?.stop();
+    $('bqGl').hidden = true;
+    const fig = $('bqFlat');
+    fig.hidden = false;
+    P.flat ||= new FlatStage(fig, { her: S.data.her || '' });
+    P.flat.her = S.data.her || '';
+    P.flat.show(plan2d(LOOKS[b.look]?.flat ? b : { ...b, look: 'silk' }, numberOf(S.data, b)), { play });
+  }
+  $('bqBusy').hidden = true;
+}
+
+function clearPreview() {
+  P.stage?.stop();
+  P.flat?.stop();
+}
+
+function openFull() {
+  const b = cur();
+  if (!b) return;
+  try {
+    localStorage.setItem(PREVIEW, JSON.stringify({ bouquet: b, her: S.data.her, from: S.data.from, at: Date.now() }));
+  } catch {
+    toast('this browser would not keep the preview');
+    return;
+  }
+  window.open('../?preview', 'flowers-preview');
+}
+
+function playTune(id) {
+  if (!id) return;
+  P.music ||= new MusicBox();
+  P.music.unlock();
+  P.music.play(id);
+}
+function stopTune() {
+  P.music?.stop(true);
+}
+
+// ---------- little pictures in the list ----------
+const thumbs = new Map(), thumbQueue = [];
+let thumbBusy = false;
+const thumbKey = (b) => JSON.stringify([b.look, b.flowers, b.arrangement, b.wrap, b.ribbon, b.background, b.greens, b.legacy?.seed || '', b.id.startsWith('day-') ? b.id : '']);
+
+function queueThumb(img) {
+  const b = byId(img.dataset.id);
+  const hit = b && thumbs.get(thumbKey(b));
+  if (hit) {
+    img.src = hit;
+    img.classList.remove('thumb-wait');
+    return;
+  }
+  thumbQueue.push(img);
+  if (!thumbBusy) pumpThumbs();
+}
+function pumpThumbs() {
+  const img = thumbQueue.shift();
+  if (!img) {
+    thumbBusy = false;
+    return;
+  }
+  thumbBusy = true;
+  idle(async () => {
+    try {
+      await renderThumb(img);
+    } catch (e) {
+      console.warn('thumbnail', e);
+    }
+    pumpThumbs();
+  });
+}
+async function renderThumb(img) {
+  const b = byId(img.dataset.id);
+  if (!b || !img.isConnected) return;
+  const key = thumbKey(b);
+  let url = thumbs.get(key);
+  if (!url && is3d(b.look)) {
+    const m = await load3d();
+    if (m) {
+      P.thumb ||= new m.Stage3D(document.createElement('canvas'), { interactive: false, still: true, tier: 1 });
+      url = P.thumb.picture(b, 208, 260);
+    }
+  }
+  if (!url) {
+    const cv = document.createElement('canvas');
+    cv.width = 208;
+    cv.height = 260;
+    paintPlan(cv, plan2d(LOOKS[b.look]?.flat ? b : { ...b, look: 'silk' }, numberOf(S.data, b)), S.data.her || '');
+    url = cv.toDataURL('image/jpeg', 0.85);
+  }
+  thumbs.set(key, url);
+  if (img.isConnected) {
+    img.src = url;
+    img.classList.remove('thumb-wait');
+  }
+}
+
+// ---------- the bouquet panel ----------
+function setupBouquets() {
+  $('newBtn').addEventListener('click', openNew);
+  $('surpriseBtn').addEventListener('click', () => addBouquet(withMessage(surprise())));
+  $('backBtn').addEventListener('click', () => {
+    $('bqPanel').dataset.view = 'list';
+    clearPreview();
+    window.scrollTo(0, 0);
+  });
+  $('playBtn').addEventListener('click', () => showPreview(true));
+  $('fullBtn').addEventListener('click', openFull);
+  let resizing = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizing);
+    resizing = setTimeout(() => P.flat?.layout(), 120);
+  });
+  narrow.addEventListener('change', () => {
+    if (narrow.matches || !cur()) return;
+    $('bqPanel').dataset.view = 'edit';
+    showPreview(false);
+  });
+}
+
+// a fresh bouquet gets a message to start from
+function withMessage(b, moods = ['love', 'everyday', 'playful']) {
+  const e = randomMessage(b, moods);
+  if (e) b.message = { text: e.t, lang: e.lang };
+  b.created = localIso();
+  return normalize(b);
+}
+
+function randomMessage(b, moods = ['love', 'everyday', 'playful', 'thanks', 'missing']) {
+  const lib = S.data.library;
+  const used = (e) => S.data.bouquets.some((x) => x.id !== b.id && isSame(x.message.text, e.t));
+  const lang = b.message?.text ? b.message.lang : '';
+  const pools = [
+    lib.filter((e) => moods.includes(e.mood) && (!lang || e.lang === lang) && !used(e) && !isSame(e.t, b.message?.text)),
+    lib.filter((e) => moods.includes(e.mood) && !isSame(e.t, b.message?.text)),
+    lib,
+  ];
+  const pool = pools.find((p) => p.length) || [];
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function openNew() {
+  const grid = $('presetGrid');
+  grid.textContent = '';
+  const make = (label, blurb, fn, colors = [], cls = '') => h('button', { type: 'button', class: `preset ${cls}`, onclick: () => { $('newDlg').close(); addBouquet(fn()); } }, [
+    h('b', { text: label }),
+    colors.length ? h('span', { class: 'dots' }, colors.map((c) => h('i', { style: `background:${c}` }))) : null,
+    h('span', { text: blurb }),
+  ]);
+  grid.append(
+    make('Surprise me', 'flowers, look and wrap picked at random', () => withMessage(surprise()), [], 'special'),
+    make('Start plain', 'a dozen red roses, then change anything', () => withMessage(newBouquet()), [], 'special'),
+  );
+  for (const p of PRESETS) {
+    const { name, ...spec } = p;
+    const b = newBouquet(spec);
+    grid.append(make(name, `${LOOKS[b.look].label.toLowerCase()} · ${describe(b, { colours: false })}`, () => withMessage(newBouquet(spec)), b.flowers.map((f) => colourOf(f.kind, f.colour).mid)));
+  }
+  $('newDlg').showModal();
+}
+
+// ---------- sending ----------
+function openSend() {
+  if (cur()?.draft) {
+    edit((x) => { delete x.draft; }, { order: true });
+    toast('not a draft any more');
+  }
+  const b = cur();
+  if (!b) return;
+  const link = `${SITE}/#b=${b.id}`;
+  const hi = b.message.lang === 'hi';
+  const later = b.openAt && b.openAt > localIso();
+  const when = later ? whenText(b.openAt, { time: true }).replace(' · ', ' at ') : '';
+  // for a chat message: "Thursday, 24 December at midnight"
+  const said = when.replace(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)\b/g, cap);
+  const warn = [];
+  if (S.dirty) warn.push('You have changes that are not published yet. Publish first, or the link will not show her this bouquet.');
+  if (later && b.tease === false) warn.push(`It is a secret until ${when}: until then the link just opens her other bouquets.`);
+  const w = $('sendWarn');
+  w.textContent = '';
+  w.hidden = !warn.length;
+  for (const t of warn) w.append(h('span', { text: t }), h('br'));
+  if (S.dirty && !testVault) w.append(btn('publish now →', () => { $('sendDlg').close(); showTab('publish'); }));
+  $('sendInfo').textContent = later ? `It opens ${when}. Before that she sees a sealed envelope${b.tease === false ? ' (or nothing, while it is a secret)' : ' and a countdown'}.` : 'She opens the link, unlocks the page if it asks, and the envelope is waiting.';
+  $('sendLink').value = link;
+  $('sendText').value = later
+    ? (hi ? `Tumhare liye kuch aa raha hai 🌷 ${said} ko khulega.` : `Something is on its way to you 🌷 It opens ${said}.`)
+    : (hi ? 'Tumhare liye kuch bheja hai 🌷' : 'I sent you something 🌷');
+  $('sendShare').hidden = !navigator.share;
+  $('sendDlg').showModal();
+}
+const sendBody = () => `${$('sendText').value.trim()}\n${$('sendLink').value}`.trim();
+
+// ---------- the message library ----------
+const L = { mood: '', lang: '', q: '', shown: 60 };
+const PK = { mood: '', lang: '', q: '', shown: 60 };
+
+function usedCount(e) {
+  return S.data.bouquets.filter((b) => isSame(b.message.text, e.t)).length;
+}
+
+function filtered(f) {
+  const q = f.q.trim().toLowerCase();
+  return S.data.library.filter((e) => (!f.mood || e.mood === f.mood) && (!f.lang || e.lang === f.lang) && (!q || e.t.toLowerCase().includes(q)));
+}
+
+function libTools(box, f, redraw) {
+  box.textContent = '';
+  const count = (m) => S.data.library.filter((e) => (!m || e.mood === m) && (!f.lang || e.lang === f.lang)).length;
+  const chips = h('div', { class: 'chips' }, [['', 'all'], ...MOOD_ORDER.map((m) => [m, MOODS[m]])].map(([m, label]) => h('button', {
+    type: 'button', 'aria-pressed': String(f.mood === m), onclick: () => { f.mood = m; f.shown = 60; libTools(box, f, redraw); redraw(); },
+  }, [label, h('small', { text: count(m) })])));
+  const langs = h('div', { class: 'chips' }, [['', 'both languages'], ['en', 'English'], ['hi', 'Hinglish']].map(([v, label]) => h('button', {
+    type: 'button', 'aria-pressed': String(f.lang === v), text: label, onclick: () => { f.lang = v; f.shown = 60; libTools(box, f, redraw); redraw(); },
+  })));
+  const search = h('input', { type: 'search', class: 'lib-search', placeholder: 'search the messages', value: f.q });
+  search.addEventListener('input', () => { f.q = search.value; f.shown = 60; redraw(); });
+  box.append(chips, langs, search);
+}
+
+function setupLibrary() {
+  $('libAdd').addEventListener('click', () => {
+    const e = { mood: L.mood || 'love', lang: L.lang || 'en', t: '' };
+    S.data.library.unshift(e);
+    markDirty();
+    L.q = '';
+    renderLib(e);
+  });
+}
+
+function renderLib(editing = null) {
+  libTools($('libTools'), L, () => drawLib());
+  drawLib(editing);
+}
+
+function drawLib(editing = null) {
+  const list = $('libList');
+  list.textContent = '';
+  const all = filtered(L);
+  const en = S.data.library.filter((e) => e.lang === 'en').length;
+  $('libInfo').textContent = `${S.data.library.length} messages, ${en} in English and ${S.data.library.length - en} in Hinglish. Use them in any bouquet, change them, or write your own.`;
+  for (const e of all.slice(0, L.shown)) list.append(libItem(e, e === editing));
+  if (all.length > L.shown) list.append(h('li', { class: 'lib-more' }, btn(`show ${Math.min(60, all.length - L.shown)} more`, () => { L.shown += 60; drawLib(); })));
+  if (!all.length) list.append(h('li', { class: 'bq-empty', text: 'No messages here.' }));
+}
+
+function libItem(e, editing) {
+  const li = h('li', { class: 'lib-item' });
+  let editingNow = false;
+  // done writing: an empty message goes away
+  const finish = () => {
+    if (!editingNow) return;
+    editingNow = false;
+    if (!e.t.trim()) {
+      const i = S.data.library.indexOf(e);
+      if (i >= 0) S.data.library.splice(i, 1);
+      markDirty();
+      li.remove();
+      return;
+    }
+    e.t = e.t.trim();
+    draw(false);
+  };
+  const draw = (edit) => {
+    li.textContent = '';
+    editingNow = edit;
+    const n = usedCount(e);
+    let body;
+    if (edit) {
+      body = h('textarea', { rows: 3, maxlength: 2000, placeholder: 'write it here. {her} becomes her name.' });
+      body.value = e.t;
+      body.addEventListener('input', () => { e.t = body.value; markDirty(); });
+      // leaving the box ends the edit, unless the click went to this message's own controls
+      body.addEventListener('blur', (ev) => { if (!(ev.relatedTarget && li.contains(ev.relatedTarget))) finish(); });
+      setTimeout(() => body.focus(), 0);
+    } else body = h('p', { class: 't', text: e.t });
+    const bar = h('div', { class: 'li-bar' }, [
+      dropdown(MOOD_ORDER.map((m) => [m, MOODS[m]]), e.mood, (v) => { e.mood = v; markDirty(); }, { 'aria-label': 'mood' }),
+      dropdown([['en', 'English'], ['hi', 'Hinglish']], e.lang, (v) => { e.lang = v; markDirty(); }, { 'aria-label': 'language' }),
+      n ? h('span', { class: 'used', text: `used ${n === 1 ? 'once' : `${n} times`}` }) : null,
+      h('span', { class: 'grow' }),
+      edit ? btn('done', finish, 's-btn s-quiet') : btn('edit', () => draw(true), 's-btn s-quiet'),
+      cur() ? btn('use it →', () => useMessage(e), 's-btn s-quiet', { title: `put it on "${titleOf(cur())}"` }) : null,
+      btn('remove', () => {
+        if (e.t.trim() && !confirm('Remove this message from your list? Bouquets that use it keep their words.')) return;
+        editingNow = false;
+        const i = S.data.library.indexOf(e);
+        if (i >= 0) S.data.library.splice(i, 1);
+        markDirty();
+        li.remove();
+      }, 's-btn s-quiet s-danger'),
+    ]);
+    li.append(body, bar);
+  };
+  draw(editing);
+  return li;
+}
+
+function useMessage(e) {
+  if (!cur()) return;
+  edit((x) => { x.message = { text: e.t, lang: e.lang }; });
+  showTab('bouquets');
+  toast(`on "${titleOf(cur())}" now`);
+}
+
+function openPicker() {
+  const b = cur();
+  if (!b) return;
+  PK.shown = 60;
+  const draw = () => {
+    const list = $('pickList');
+    list.textContent = '';
+    const all = filtered(PK);
+    for (const e of all.slice(0, PK.shown)) {
+      const n = usedCount(e);
+      list.append(h('li', {
+        class: 'lib-item', tabindex: '0', role: 'button',
+        onclick: () => { $('pickDlg').close(); edit((x) => { x.message = { text: e.t, lang: e.lang }; }); },
+        onkeydown: (ev) => { if (ev.key === 'Enter') ev.currentTarget.click(); },
+      }, [
+        h('p', { class: 't', text: fill(e.t, S.data, b, numberOf(S.data, b)) }),
+        h('div', { class: 'li-bar' }, [h('i', { class: 'tag', text: MOODS[e.mood] }), h('i', { class: 'tag', text: e.lang === 'hi' ? 'Hinglish' : 'English' }), n ? h('span', { class: 'used', text: `used ${n === 1 ? 'once' : `${n} times`}` }) : null]),
+      ]));
+    }
+    if (all.length > PK.shown) list.append(h('li', { class: 'lib-more' }, btn('show more', () => { PK.shown += 60; draw(); })));
+    if (!all.length) list.append(h('li', { class: 'bq-empty', text: 'No messages here.' }));
+  };
+  libTools($('pickTools'), PK, draw);
+  draw();
+  $('pickDlg').showModal();
+}
+
+// ---------- dialogs ----------
+function setupDialogs() {
+  for (const d of document.querySelectorAll('.s-dialog')) {
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); }); // a click outside
+    for (const c of d.querySelectorAll('[data-close]')) c.addEventListener('click', () => d.close());
+  }
+  $('sendCopy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(sendBody());
+      toast('copied: paste it to her');
+    } catch {
+      $('sendLink').select();
+      toast('select and copy the link');
+    }
+  });
+  $('sendWa').addEventListener('click', () => window.open(`https://wa.me/?text=${encodeURIComponent(sendBody())}`, '_blank', 'noopener'));
+  $('sendShare').addEventListener('click', async () => {
+    try {
+      await navigator.share({ text: $('sendText').value.trim(), url: $('sendLink').value });
+    } catch { /* closed */ }
+  });
 }
 
 // ---------- settings ----------
 function setupSettings() {
-  $('setHer').addEventListener('input', e => { S.data.her = e.target.value; markDirty(); });
-  $('setFrom').addEventListener('input', e => { S.data.from = e.target.value; markDirty(); });
-  $('setStart').addEventListener('change', e => {
-    if (!isValidYmd(e.target.value)) return;
-    S.data.start = e.target.value;
-    markDirty();
-    fillSettings();
-    updateBanner();
-  });
-  $('setQ').addEventListener('input', e => { S.meta.question = e.target.value; markDirty(); });
-  $('setHint').addEventListener('input', e => { S.meta.hint = e.target.value; markDirty(); });
-  $('setType').addEventListener('change', e => { S.meta.answerType = e.target.value; setAnswerInputs(); markDirty(); });
+  $('setHer').addEventListener('input', (e) => { S.data.her = e.target.value; markDirty(); });
+  $('setFrom').addEventListener('input', (e) => { S.data.from = e.target.value; markDirty(); });
+  $('setQ').addEventListener('input', (e) => { S.meta.question = e.target.value; markDirty(); });
+  $('setHint').addEventListener('input', (e) => { S.meta.hint = e.target.value; markDirty(); });
+  $('setType').addEventListener('change', (e) => { S.meta.answerType = e.target.value; setAnswerInputs(); markDirty(); });
   for (const id of ['setA1', 'setA2', 'setA3', 'setPass', 'setPass2']) $(id).addEventListener('input', markDirty);
 }
 
@@ -553,52 +993,26 @@ function setAnswerInputs() {
 function fillSettings() {
   $('setHer').value = S.data.her || '';
   $('setFrom').value = S.data.from || '';
-  $('setStart').value = isValidYmd(S.data.start) ? S.data.start : '';
-  const today = todayYmd();
-  $('startHelp').textContent = isValidYmd(S.data.start) && S.data.start <= today
-    ? `She is on day ${dayIndex(S.data.start, today)}. Moving Day 1 renumbers every day.`
-    : 'Before this day she sees a countdown to it.';
   $('setQ').value = S.meta.question;
   $('setHint').value = S.meta.hint;
   $('setType').value = S.meta.answerType;
   setAnswerInputs();
-  for (const kind of ['birthday', 'anniversary']) {
-    const wrap = document.querySelector(`.s-md[data-md="${kind}"]`);
-    while (wrap.children.length > 1) wrap.lastChild.remove();
-    const s = S.data.special.find(x => x.kind === kind);
-    const [m, d] = mdControls(s?.md, v => {
-      let sp = S.data.special.find(x => x.kind === kind);
-      if (!sp && v) {
-        sp = { kind, md: '', title: kind === 'birthday' ? 'happy birthday' : 'happy anniversary', note: DEFAULT_NOTES[kind] };
-        S.data.special.push(sp);
-      }
-      if (sp) sp.md = v;
-      markDirty();
-    });
-    wrap.append(m, d);
-  }
-  renderFavs();
-}
-
-function renderFavs() {
-  const box = $('setFavs');
-  box.textContent = '';
-  const favs = new Set(S.data.favs);
-  for (const k of ORDER) {
-    const cb = h('input', { type: 'checkbox' });
-    cb.checked = favs.has(k);
-    cb.disabled = !cb.checked && favs.size >= 4;
-    cb.addEventListener('change', () => {
-      if (cb.checked) favs.add(k); else favs.delete(k);
-      S.data.favs = ORDER.filter(x => favs.has(x));
-      markDirty();
-      renderFavs();
-    });
-    box.append(h('label', { class: 's-fav' }, [cb, SPECIES[k].plural]));
-  }
 }
 
 // ---------- saving ----------
+function updatePubStatus() {
+  const el = $('pubStatus');
+  if (!el || !S.data) return;
+  if (!S.dirty) { el.textContent = 'Nothing waiting to be saved.'; return; }
+  const was = new Map(S.original.bouquets.map((b) => [b.id, JSON.stringify(b)]));
+  const now = new Set(S.data.bouquets.map((b) => b.id));
+  const added = S.data.bouquets.filter((b) => !was.has(b.id)).length;
+  const changed = S.data.bouquets.filter((b) => was.has(b.id) && was.get(b.id) !== JSON.stringify(b)).length;
+  const gone = [...was.keys()].filter((id) => !now.has(id)).length;
+  const parts = [added && `${added} new bouquet${added === 1 ? '' : 's'}`, changed && `${changed} changed`, gone && `${gone} deleted`].filter(Boolean);
+  el.textContent = `Waiting to be saved: ${parts.length ? parts.join(', ') : 'changes to messages or settings'}.`;
+}
+
 function setupPublish() {
   $('localCard').hidden = !isLocal;
   let gh = {};
@@ -611,36 +1025,27 @@ function setupPublish() {
   $('publishGh').addEventListener('click', () => save('github'));
   $('backupDl').addEventListener('click', downloadBackup);
   $('backupUp').addEventListener('change', restoreBackup);
-}
-
-// Freeze every day she may already have seen, as she saw it, so later edits to
-// the notes or favourites never rewrite her garden.
-function pinPast(data) {
-  const orig = S.original;
-  if (!isValidYmd(orig.start)) return;
-  const today = todayYmd();
-  const from = isValidYmd(data.start) && data.start > orig.start ? data.start : orig.start;
-  for (let d = from; d <= today; d = addDays(d, 1)) {
-    if (data.pinned[d]) continue;
-    const p = planFor(orig, d);
-    data.pinned[d] = { t: p.note.t, l: p.note.lang, flower: p.species, style: p.style, comp: p.composition, palette: p.paletteIndex, golden: p.golden };
+  if (testVault) {
+    $('saveLocal').disabled = true;
+    $('publishGh').disabled = true;
+    msg('This is the test vault: saving and publishing are switched off.');
   }
 }
 
 async function buildVault() {
   const data = clone(S.data);
-  pinPast(data);
   data.rev = (S.original.rev || 0) + 1;
+  data.library = mergeLibrary(data.library);
   const it = S.vault.kdf.iterations;
   const over = { question: S.meta.question.trim() || S.vault.question, hint: S.meta.hint.trim(), answerType: S.meta.answerType };
-  const answers = ['setA1', 'setA2', 'setA3'].map(id => $(id).value.trim()).filter(a => normalizeAnswer(a));
+  const answers = ['setA1', 'setA2', 'setA3'].map((id) => $(id).value.trim()).filter((a) => normalizeAnswer(a));
   if (over.answerType !== (S.vault.answerType || 'text') && !answers.length) {
     throw new Error('You changed the kind of answer. Type the new answer in settings as well.');
   }
   const pass = $('setPass').value, pass2 = $('setPass2').value;
-  // Never let the garden go out with a lock that is weaker than it looks.
+  // Never let the page go out with a lock that is weaker than it looks.
   const n = normalizeAnswer;
-  const opensHerLock = async s => !!n(s) && (answers.length ? answers.some(a => n(a) === n(s)) : !!(await unlock(S.vault, s)));
+  const opensHerLock = async (s) => !!n(s) && (answers.length ? answers.some((a) => n(a) === n(s)) : !!(await unlock(S.vault, s)));
   if (!answers.length) {
     for (const t of ['flowers', 'test']) { // the setup answers of tools/seal.mjs and testing
       if (await unlock(S.vault, t)) throw new Error(`Her answer is still the temporary one ("${t}"). Type her real answer in settings, in the answer box under the question.`);
@@ -649,11 +1054,11 @@ async function buildVault() {
   if (await opensHerLock(over.hint)) throw new Error('The hint is shown to anyone after two wrong tries, so it can\'t be the answer itself. Change the hint in settings.');
   if (await opensHerLock(over.question)) throw new Error('The question can\'t be the answer itself. Change the question in settings.');
   if (over.question !== S.vault.question && !answers.length
-    && !confirm('You changed the question but did not type a new answer, so the old answer still opens the garden. Save anyway?')) {
+    && !confirm('You changed the question but did not type a new answer, so the old answer still opens the page. Save anyway?')) {
     throw new Error('Not saved. Type her answer in settings, under the question.');
   }
   if (!S.vault.authorLocks?.length && !pass
-    && !confirm('You have not chosen a studio passphrase, so her answer also opens this studio, where she could read the notes before their day. Save anyway?')) {
+    && !confirm('You have not chosen a studio passphrase, so her answer also opens this studio, where she could see bouquets before their day. Save anyway?')) {
     throw new Error('Not saved. Choose your studio passphrase at the bottom of settings.');
   }
   if (answers.length) over.locks = await makeLocks(S.raw, answers, it);
@@ -696,10 +1101,10 @@ async function putGitHub(vault, data) {
   } catch { /* not remembered, that's all */ }
   const api = `https://api.github.com/repos/${repo}/contents/data/vault.json`;
   const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' };
-  const cur = await fetch(`${api}?ref=${encodeURIComponent(branch)}`, { headers, cache: 'no-store' });
+  const cur0 = await fetch(`${api}?ref=${encodeURIComponent(branch)}`, { headers, cache: 'no-store' });
   let sha;
-  if (cur.ok) {
-    const j = await cur.json();
+  if (cur0.ok) {
+    const j = await cur0.json();
     sha = j.sha;
     if (j.content) {
       let remoteRev = 0;
@@ -708,49 +1113,52 @@ async function putGitHub(vault, data) {
         remoteRev = (await openVault(remote, S.raw)).rev || 0;
       } catch { /* unreadable remote copy: just replace it */ }
       if (remoteRev > (S.original.rev || 0)
-        && !confirm('The live garden was changed from another device after you opened the studio. Publish anyway and replace those changes?')) {
+        && !confirm('The live page was changed from another device after you opened the studio. Publish anyway and replace those changes?')) {
         throw new Error('Not published. Reload the studio to get the newest version first.');
       }
     }
-  } else if (cur.status !== 404) {
-    throw new Error(ghError(cur.status));
+  } else if (cur0.status !== 404) {
+    throw new Error(ghError(cur0.status));
   }
-  const body = { message: `garden: update (rev ${data.rev})`, content: toB64(new TextEncoder().encode(JSON.stringify(vault) + '\n')), branch };
+  const body = { message: `bouquets: update (rev ${data.rev})`, content: toB64(new TextEncoder().encode(JSON.stringify(vault) + '\n')), branch };
   if (sha) body.sha = sha;
   const put = await fetch(api, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!put.ok) throw new Error(ghError(put.status));
 }
 
 async function save(target) {
-  const btn = target === 'local' ? $('saveLocal') : $('publishGh');
-  btn.disabled = true;
+  if (testVault) return;
+  const b = target === 'local' ? $('saveLocal') : $('publishGh');
+  b.disabled = true;
   msg(target === 'local' ? 'saving…' : 'publishing…');
   try {
     const { vault, data } = await buildVault();
     if (target === 'local') await putLocal(vault);
     else await putGitHub(vault, data);
     S.vault = vault;
-    S.data = normalize(data);
+    S.data = prepare(data);
     S.original = clone(S.data);
+    S.migrated = 0;
     S.meta = { question: vault.question || '', hint: vault.hint || '', answerType: vault.answerType || 'text' };
     for (const id of ['setA1', 'setA2', 'setA3', 'setPass', 'setPass2']) $(id).value = '';
     markClean();
     updateBanner();
+    renderList();
     msg(target === 'local'
       ? 'Saved to data/vault.json on this laptop. Upload it when you are ready.'
-      : 'Published. The live garden updates in about a minute.', 'ok');
+      : 'Published. Her page updates in about a minute.', 'ok');
     toast(target === 'local' ? 'saved' : 'published');
   } catch (e) {
     msg(e.message || String(e), 'err');
   } finally {
-    btn.disabled = false;
+    b.disabled = false;
   }
 }
 
 function downloadBackup() {
-  const payload = { kind: 'flower-garden-backup', exported: new Date().toISOString(), question: S.meta.question, hint: S.meta.hint, answerType: S.meta.answerType, data: S.data };
+  const payload = { kind: 'flowers-backup', v: 2, exported: new Date().toISOString(), question: S.meta.question, hint: S.meta.hint, answerType: S.meta.answerType, data: S.data };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const a = h('a', { href: URL.createObjectURL(blob), download: `garden-backup-${todayYmd()}.json` });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `flowers-backup-${localIso().slice(0, 10)}.json` });
   document.body.append(a);
   a.click();
   a.remove();
@@ -764,18 +1172,22 @@ async function restoreBackup(e) {
   try {
     const j = JSON.parse(await file.text());
     const data = j.data || j;
-    if (!Array.isArray(data.notes)) throw new Error('That file is not a garden backup.');
+    if (!Array.isArray(data.bouquets) && !Array.isArray(data.notes)) throw new Error('That file is not a backup of this page.');
     if (!confirm('Replace everything in the studio with this backup? Nothing changes for her until you save or publish.')) return;
-    S.data = normalize(data);
+    S.data = prepare(data);
     if (typeof j.question === 'string') S.meta = { question: j.question, hint: j.hint || '', answerType: j.answerType || 'text' };
     markDirty();
-    renderDayList();
-    renderEditor(S.sel);
+    renderList();
+    const first = sorted()[0];
+    if (first) select(first.id, { view: 'list' });
     updateBanner();
     msg('Backup loaded. Save or publish to make it live.', 'ok');
   } catch (err) {
     msg(err.message || String(err), 'err');
   }
 }
+
+// for checking things by hand on this computer
+if (isLocal) window.__studio = { S, P, select, edit, cur };
 
 boot();

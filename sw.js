@@ -1,9 +1,12 @@
-// Offline support. Pages and the vault: network first, so a new day's notes
-// arrive at once; scripts, styles and fonts: cached copy first, refreshed in
-// the background.
+// Offline support.
+// Pages, the vault and the site's own scripts and styles: network first, so a
+// new bouquet or a new version of the page arrives at once (the cached copy is
+// only for when there is no signal). three.js and the fonts never change:
+// cached copy first.
 
-const CACHE = 'garden-v1';
-const CORE = ['./', 'index.html', 'assets/css/main.css', 'assets/js/main.js', 'manifest.webmanifest', 'assets/icons/icon-192.png'];
+const CACHE = 'garden-v2';
+const CORE = ['./', 'index.html', 'assets/css/app.css', 'assets/js/app.js', 'manifest.webmanifest', 'assets/icons/icon-192.png'];
+const SLOW = 6000; // after this long, a cached copy beats a slow network
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
@@ -17,6 +20,32 @@ self.addEventListener('activate', e => {
   );
 });
 
+const keep = (req, res) => {
+  if (res.ok || res.type === 'opaque') {
+    const copy = res.clone();
+    caches.open(CACHE).then(c => c.put(req, copy));
+  }
+  return res;
+};
+
+function networkFirst(req, fallback) {
+  const fromCache = async () => (await caches.match(req)) || (fallback && (await caches.match(fallback))) || Response.error();
+  return new Promise(resolve => {
+    let done = false;
+    const finish = res => {
+      if (!done) { done = true; resolve(res); }
+    };
+    fetch(req).then(res => finish(keep(req, res)), () => fromCache().then(finish));
+    setTimeout(() => {
+      if (!done) caches.match(req).then(hit => hit && finish(hit));
+    }, SLOW);
+  });
+}
+
+function cacheFirst(req) {
+  return caches.match(req).then(hit => hit || fetch(req).then(res => keep(req, res)));
+}
+
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -26,27 +55,9 @@ self.addEventListener('fetch', e => {
   if (!sameOrigin && !isFont) return;
   if (sameOrigin && url.pathname.includes('/studio/')) return; // the studio always talks to the network
 
-  const fresh = req.mode === 'navigate' || url.pathname.endsWith('/vault.json');
-  if (fresh) {
-    e.respondWith(
-      fetch(req)
-        .then(res => {
-          if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
-          return res;
-        })
-        .catch(() => caches.match(req).then(r => r || caches.match('index.html'))),
-    );
+  if (isFont || url.pathname.startsWith('/vendor/')) {
+    e.respondWith(cacheFirst(req));
     return;
   }
-  e.respondWith(
-    caches.match(req).then(hit => {
-      const net = fetch(req)
-        .then(res => {
-          if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
-          return res;
-        })
-        .catch(() => hit);
-      return hit || net;
-    }),
-  );
+  e.respondWith(networkFirst(req, req.mode === 'navigate' ? 'index.html' : null));
 });

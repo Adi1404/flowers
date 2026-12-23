@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#0b0807">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="A small garden, kept for one person.">
-<title>a flower, daily</title>
+<title>flowers, for you</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="assets/icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
@@ -18,9 +18,10 @@
 <meta name="apple-mobile-web-app-title" content="flowers">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500&family=Hind+Vadodara:wght@400&family=JetBrains+Mono:wght@400;700&family=Kalam:wght@400&display=swap">
-<link rel="stylesheet" href="assets/css/main.css">
-<script type="module" src="assets/js/main.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500&family=Hind+Vadodara:wght@400&family=JetBrains+Mono:wght@400;700&family=Kalam:wght@400;700&display=swap">
+<link rel="stylesheet" href="assets/css/app.css">
+<script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three/addons/" } }</script>
+<script type="module" src="assets/js/app.js"></script>
 </head>
 <body class="booting">
 <canvas id="atmos" class="atmos" aria-hidden="true"></canvas>
@@ -42,64 +43,87 @@
   <p id="lockMsg" class="lock-msg" aria-live="polite"></p>
 </section>
 
-<!-- before day one -->
+<!-- the next bouquet is still sealed -->
 <section id="wait" class="screen wait" hidden>
   <canvas id="budWait" class="bud" width="120" height="160" aria-hidden="true"></canvas>
   <p class="eyebrow">almost</p>
-  <h1 class="wait-title">Your garden opens on <em id="waitDate">…</em></h1>
+  <h1 class="wait-title" id="waitTitle">Your next bouquet opens on <em id="waitDate">…</em></h1>
   <p class="wait-count" id="waitCount">…</p>
-  <p class="wait-sub">Come back then. Something is growing.</p>
+  <p class="wait-sub" id="waitSub">Come back then. Something is blooming.</p>
+  <button class="chip" id="waitAll" type="button" hidden>all your bouquets</button>
 </section>
 
-<!-- today's flower -->
-<main id="today" class="screen today" hidden>
-  <header class="topbar">
-    <p class="dayno">day <b id="dayNo">1</b></p>
-    <p class="dateline" id="dateLine">…</p>
-    <button class="chip" id="toGarden" type="button">garden</button>
+<!-- one bouquet -->
+<main id="gift" class="gift" hidden>
+  <canvas id="gl" class="gl" hidden aria-label="your bouquet. drag to turn it, pinch to come closer."></canvas>
+  <figure id="flat" class="flat" hidden aria-hidden="true">
+    <canvas class="cv cv-glyph"></canvas>
+    <canvas class="cv cv-glow"></canvas>
+    <canvas class="cv cv-silk"></canvas>
+    <canvas class="cv cv-petals"></canvas>
+    <pre class="code"><code></code></pre>
+  </figure>
+
+  <header class="bar" id="bar">
+    <p class="bar-when" id="when"></p>
+    <button class="chip chip-icon" id="sound" type="button" hidden aria-pressed="false" aria-label="music box"><span aria-hidden="true">♪</span></button>
+    <button class="chip" id="toAll" type="button">all bouquets <i class="dot" id="allDot" hidden></i></button>
   </header>
 
-  <div class="layout">
-    <figure class="frame" id="frame" aria-label="today's flower">
-      <canvas id="glyphCv" class="cv cv-glyph" aria-hidden="true"></canvas>
-      <canvas id="silkGlow" class="cv cv-glow" aria-hidden="true"></canvas>
-      <canvas id="silkCv" class="cv cv-silk" aria-hidden="true"></canvas>
-      <canvas id="petalCv" class="cv cv-petals" aria-hidden="true"></canvas>
-      <pre class="code" id="code" aria-hidden="true"><code id="codeIn"></code></pre>
-    </figure>
-
-    <article class="letter" id="letter">
-      <p class="past" id="pastChip" hidden><button type="button" id="backToday" class="chip">← back to today</button></p>
-      <p class="badge" id="badge" hidden></p>
-      <h2 class="flower"><span id="flowerName">…</span></h2>
-      <p class="meaning" id="meaning">…</p>
+  <article class="card" id="card" aria-labelledby="cardTitle">
+    <button class="card-fold" id="fold" type="button" aria-label="hide the note"><span></span></button>
+    <div class="card-scroll">
+      <h2 class="card-title" id="cardTitle">…</h2>
+      <p class="card-sub" id="cardSub" hidden></p>
+      <p class="card-meaning" id="meaning"></p>
       <div class="note" id="note" lang="en"></div>
       <p class="sign" id="sign"></p>
       <div class="actions">
-        <button type="button" class="link" id="replay">watch it bloom again</button>
-        <button type="button" class="link" id="keep">keep this one</button>
+        <button type="button" class="link" id="nextOne" hidden>one more for you →</button>
+        <button type="button" class="link" id="again">watch it again</button>
+        <a class="link" id="song" href="#" target="_blank" rel="noopener noreferrer" hidden>our song ↗</a>
+        <button type="button" class="link" id="wall">save as wallpaper</button>
+        <button type="button" class="link" id="keep">keep this card</button>
       </div>
-    </article>
+    </div>
+  </article>
+  <button class="unfold" id="unfold" type="button" hidden>show the note</button>
+  <p class="hint" id="hint" hidden>drag to turn it · pinch to come closer</p>
+
+  <div class="sealed" id="sealed" hidden>
+    <p class="eyebrow" id="envWhen"></p>
+    <button class="envelope" id="envelope" type="button" aria-label="open your bouquet">
+      <span class="env" aria-hidden="true">
+        <span class="env-back"></span>
+        <span class="env-letter"><i></i><i></i><i></i></span>
+        <span class="env-front"></span>
+        <span class="env-flap"></span>
+        <span class="env-seal"></span>
+      </span>
+      <span class="env-for" id="envFor">for you</span>
+      <span class="env-tap">tap to open</span>
+    </button>
   </div>
 </main>
 
-<!-- every flower so far -->
-<section id="garden" class="screen garden" hidden aria-labelledby="gardenTitle">
+<!-- every bouquet so far -->
+<section id="gallery" class="screen gallery" hidden aria-labelledby="galTitle">
   <header class="topbar">
-    <button class="chip" id="gardenBack" type="button">← today</button>
-    <p class="dateline">next flower in <b id="tomorrow">--:--:--</b></p>
+    <button class="chip" id="galBack" type="button">← back</button>
+    <p class="dateline" id="galNext"></p>
   </header>
-  <h1 class="garden-title" id="gardenTitle">your garden</h1>
-  <p class="garden-sub" id="gardenSub">…</p>
-  <ol class="beds" id="beds"></ol>
+  <h1 class="garden-title" id="galTitle">all your bouquets</h1>
+  <p class="garden-sub" id="galSub">…</p>
+  <ol class="beds" id="tiles"></ol>
 </section>
 
 <section id="oops" class="screen oops" hidden>
-  <p class="eyebrow">hmm</p>
-  <h1 class="wait-title">The garden is still being planted.</h1>
+  <p class="eyebrow" id="oopsEyebrow">hmm</p>
+  <h1 class="wait-title" id="oopsTitle">The garden is still being planted.</h1>
   <p class="wait-sub" id="oopsMsg">Try again in a little while.</p>
 </section>
 
+<p class="toast" id="toast" role="status" hidden></p>
 <noscript><p class="noscript">This garden needs JavaScript to grow.</p></noscript>
 </body>
 </html>

@@ -1,7 +1,7 @@
 {
-  "name": "a flower, daily",
+  "name": "flowers, for you",
   "short_name": "flowers",
-  "description": "A small garden, kept for one person.",
+  "description": "Bouquets, kept for one person.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
