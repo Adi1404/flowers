@@ -109,6 +109,7 @@ export const shortWhen = (iso) => whenText(iso, { day: false }).replace(/(\d+) (
 export function titleOf(b) {
   if (b.title) return b.title;
   if (b.arrangement === 'words') return 'Written in light';
+  if (b.arrangement === 'letters') return 'Bouquet of letters';
   const s = describe(b);
   return s.charAt(0).toUpperCase() + s.slice(1);
 }

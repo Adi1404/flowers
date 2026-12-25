@@ -12,6 +12,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { clamp, lerp, easeInOutCubic } from './geo.js';
 import { buildBouquet, buildFall } from './bouquet.js';
 import { buildWords, loadWordsFont, wordsOf } from './words.js';
+import { buildLetters, loadLettersFont } from './letters.js';
 import { LOOK3D, MaterialBank, makeBackground, FinalShader, srgbVec } from './looks.js';
 import { FLOWERS, backgroundOf, colourOf, mainFlower, is3d } from './catalog.js';
 
@@ -30,6 +31,9 @@ const INTRO = { az: -0.65, el: -0.13, d: 1.16, len: 4.6 };
 const FOV = 32;
 const NO_MARGIN = { top: 0.05, bottom: 0.05, left: 0.04, right: 0.04 };
 const isWords = (spec) => spec?.arrangement === 'words';
+const isLetters = (spec) => spec?.arrangement === 'letters';
+// the look a spec is drawn in: written words and letters bring their own
+const lookOf = (spec) => (isWords(spec) ? 'glow' : isLetters(spec) ? 'letters' : is3d(spec.look) ? spec.look : 'real');
 
 export function canDo3D() {
   try {
@@ -263,17 +267,17 @@ export class Stage3D {
   // with hold it gets ready and draws the first moment, then waits for start().
   async show(spec, { play = true, hold = false } = {}) {
     this.spec = spec;
-    const words = isWords(spec);
-    if (words) {
-      await loadWordsFont(wordsOf(spec, this.her));
+    const words = isWords(spec), letters = isLetters(spec);
+    if (words || letters) {
+      await (words ? loadWordsFont(wordsOf(spec, this.her)) : loadLettersFont(spec, this.her));
       if (this.spec !== spec) return; // a newer one came in meanwhile
     }
-    const look = words ? 'glow' : is3d(spec.look) ? spec.look : 'real';
+    const look = lookOf(spec);
     this.disposeBouquet();
     const detail = this.tier >= 3 ? 1 : 2;
-    this.bouquet = words ? this.buildWords(spec) : buildBouquet(spec, { detail });
+    this.bouquet = words ? this.buildWords(spec) : letters ? this.buildLetters(spec) : buildBouquet(spec, { detail });
     this.scene.add(this.bouquet.root);
-    if (!words && spec.petals !== false) {
+    if (!words && !letters && spec.petals !== false) {
       this.fall = buildFall({ count: this.reduced ? 10 : this.coarse ? 24 : 34, seed: 5 });
       this.scene.add(this.fall.mesh);
     }
@@ -319,6 +323,13 @@ export class Stage3D {
     return b;
   }
 
+  // a bouquet of letters, its letters sized for this screen
+  buildLetters(spec) {
+    const b = buildLetters(spec, { view: { w: this.w, h: this.h }, coarse: this.coarse || this.tier >= 2, her: this.her });
+    b.setTier?.(this.tier);
+    return b;
+  }
+
   // The phone turned (or the window changed shape a lot): lay the words out
   // again for the new shape, carrying on from the same moment.
   relayout() {
@@ -339,7 +350,7 @@ export class Stage3D {
   }
 
   setBackground(spec) {
-    if (isWords(spec)) return this.bg.set('void', this.bouquet.tint);
+    if (isWords(spec) || isLetters(spec)) return this.bg.set('void', this.bouquet.tint);
     const main = mainFlower(spec);
     this.bg.set(backgroundOf(spec), colourOf(main.kind, main.colour).mid);
   }
@@ -657,11 +668,12 @@ export class Stage3D {
   picture(spec, w, h, opts = {}) {
     this.spec = spec;
     this.disposeBouquet();
-    const words = isWords(spec);
-    this.bouquet = words ? buildWords(spec, { aspect: w / h, small: true, her: this.her }) : buildBouquet(spec, { detail: 1 });
+    if (isWords(spec)) this.bouquet = buildWords(spec, { aspect: w / h, small: true, her: this.her });
+    else if (isLetters(spec)) this.bouquet = buildLetters(spec, { view: { w, h }, small: true, her: this.her });
+    else this.bouquet = buildBouquet(spec, { detail: 1 });
     this.scene.add(this.bouquet.root);
     this.fall = null;
-    this.setLook(words ? 'glow' : is3d(spec.look) ? spec.look : 'real');
+    this.setLook(lookOf(spec));
     this.applyMaterials();
     this.setBackground(spec);
     this.elev = this.bouquet.elevation;
@@ -672,9 +684,10 @@ export class Stage3D {
     return this.capture(w, h, { margins: { top: 0.06, bottom: 0.05, left: 0.06, right: 0.06 }, quality: 0.85, front: true, ...opts });
   }
 
-  // what picture() needs first: written words wait for their handwriting font
+  // what picture() needs first: written words and letters wait for their fonts
   async prepare(spec) {
     if (isWords(spec)) await loadWordsFont(wordsOf(spec, this.her));
+    else if (isLetters(spec)) await loadLettersFont(spec, this.her);
   }
 
   disposeBouquet() {

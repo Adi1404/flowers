@@ -7,6 +7,7 @@ import {
   FLOWERS, FLOWER_ORDER, MAX_ROWS, MAX_FLOWERS, LOOKS, LOOK_ORDER, is3d, ARRANGEMENTS, ARRANGEMENT_ORDER, WRAPS, WRAP_ORDER,
   RIBBONS, RIBBON_ORDER, BACKGROUNDS, BACKGROUND_ORDER, GREENS, GREEN_AMOUNTS, TUNES, colourOf, maxOf, newId, localIso, isLocalIso,
   defaultGreens, newBouquet, normalize, describe, mainFlower, PRESETS, surprise, MAX_WORD_ROSES, DEFAULT_WORDS,
+  MAX_LETTER_ROSES, DEFAULT_PETAL_WORDS,
 } from '../assets/bouquet/catalog.js';
 import { upgrade, whenOf, titleOf, meaningOf, fill, signOf, plan2d, whenText, numberOf } from '../assets/js/gifts.js';
 import { MOODS, MOOD_ORDER, mergeLibrary, notesToLibrary, isSame } from '../assets/js/library.js';
@@ -248,7 +249,7 @@ function itemFor(b) {
     img,
     h('b', { text: titleOf(b) }),
     h('span', { class: 'when', text: st.text }),
-    h('span', { class: 'tags' }, [h('i', { class: 'tag', text: b.arrangement === 'words' ? 'in light' : LOOKS[b.look].label.toLowerCase() }), ...st.tags.map(([c, t]) => h('i', { class: `tag ${c}`, text: t }))]),
+    h('span', { class: 'tags' }, [h('i', { class: 'tag', text: b.arrangement === 'words' ? 'in light' : b.arrangement === 'letters' ? 'in letters' : LOOKS[b.look].label.toLowerCase() }), ...st.tags.map(([c, t]) => h('i', { class: `tag ${c}`, text: t }))]),
   ]);
 }
 
@@ -292,7 +293,7 @@ function addBouquet(b) {
 
 // ---------- making one ----------
 // what decides the picture (the message and the date don't)
-const visualKey = (b) => JSON.stringify([b.look, b.flowers, b.greens, b.arrangement, b.wrap, b.ribbon, b.background, b.petals, b.words]);
+const visualKey = (b) => JSON.stringify([b.look, b.flowers, b.greens, b.arrangement, b.wrap, b.ribbon, b.background, b.petals, b.words, b.tag, b.line]);
 // what the first version's exact flower (legacy) stands for
 const legacyKey = (b) => JSON.stringify([b.flowers, b.arrangement, b.wrap, b.ribbon]);
 
@@ -337,6 +338,7 @@ function renderEditor() {
   const flat = !is3d(b.look);
   // words written in light have their own few choices: no look, wrap or room
   if (b.arrangement === 'words') form.append(secWords(b), secArrangement(b), secCard(b), secMusic(b), secWhen(b), secActions(b));
+  else if (b.arrangement === 'letters') form.append(secLetters(b), secArrangement(b), secCard(b), secMusic(b), secWhen(b), secActions(b));
   else form.append(
     secLook(b, flat),
     secFlowers(b, flat),
@@ -413,14 +415,14 @@ function secFlowers(b, flat) {
 
 function secArrangement(b) {
   return sec('Arrangement', tiles(ARRANGEMENT_ORDER.map((k) => [k, ARRANGEMENTS[k].label]), b.arrangement, (k) => edit((x) => {
-    const wasSingle = x.arrangement === 'single', wasWords = x.arrangement === 'words';
+    const wasSingle = x.arrangement === 'single', wasRoses = x.arrangement === 'words' || x.arrangement === 'letters';
     x.arrangement = k;
     x.greens = defaultGreens(k);
-    if (k === 'words') {
-      // seven roses of light, in the colour of the roses it had (or deep red)
+    if (k === 'words' || k === 'letters') {
+      // roses only: seven of light (or nine of letters), in the colour of the roses it had
       const rose = x.flowers.find((f) => f.kind === 'rose');
-      x.flowers = [{ kind: 'rose', colour: rose ? rose.colour : 'deep red', count: 7 }];
-    } else if ((wasSingle || wasWords) && x.flowers.length === 1) x.flowers[0].count = FLOWERS[x.flowers[0].kind].count;
+      x.flowers = [{ kind: 'rose', colour: rose ? rose.colour : k === 'words' ? 'deep red' : 'blush', count: k === 'words' ? 7 : 9 }];
+    } else if ((wasSingle || wasRoses) && x.flowers.length === 1) x.flowers[0].count = FLOWERS[x.flowers[0].kind].count;
   })));
 }
 
@@ -444,6 +446,37 @@ function secWords(b) {
         h('button', { type: 'button', text: '−', 'aria-label': 'fewer roses', disabled: f.count <= 1, onclick: () => step(-1) }),
         h('output', { text: String(f.count) }),
         h('button', { type: 'button', text: '+', 'aria-label': 'more roses', disabled: f.count >= MAX_WORD_ROSES, onclick: () => step(1) }),
+      ]),
+    ]),
+    h('label', { class: 's-check', style: 'margin-top:12px' }, [petals, 'falling petals']),
+  ]);
+}
+
+// A bouquet of letters: the words on its petals, the tag, the line under it, the roses
+function secLetters(b) {
+  const f = b.flowers[0];
+  const field = (key, most, placeholder, label) => {
+    const el = h('input', { maxlength: most, value: b[key] ?? '', placeholder, 'aria-label': label });
+    el.addEventListener('input', () => edit((x) => { x[key] = el.value; }, { form: false }));
+    return el;
+  };
+  const step = (d) => edit((x) => { x.flowers[0].count = Math.max(1, Math.min(MAX_LETTER_ROSES, x.flowers[0].count + d)); });
+  const petals = h('input', { type: 'checkbox' });
+  petals.checked = b.petals;
+  petals.addEventListener('change', () => edit((x) => { x.petals = petals.checked; }, { form: false }));
+  return sec('Bouquet of letters', [
+    h('label', { style: 'margin-top:0' }, ['Written on the petals', field('words', 40, DEFAULT_PETAL_WORDS, 'the words on the petals')]),
+    h('p', { class: 's-help', text: 'Up to 40 letters, written over and over on every petal, leaf and the bow. {her} puts her name in.' }),
+    h('label', {}, ['On the tag', field('tag', 24, 'empty: no tag', 'the words on the tag')]),
+    h('label', {}, ['Typed underneath', field('line', 48, 'empty: no line', 'the line typed underneath')]),
+    h('p', { class: 's-help', style: 'margin-top:14px', text: 'the colour of the roses' }),
+    h('div', { class: 'swatches' }, FLOWERS.rose.colours.map((c) => swatch([c.mid], c.name, c.name === f.colour, () => edit((x) => { x.flowers[0].colour = c.name; })))),
+    h('div', { class: 's-row', style: 'margin-top:12px' }, [
+      h('span', { class: 's-help', style: 'margin:0', text: 'roses' }),
+      h('div', { class: 'fl-count' }, [
+        h('button', { type: 'button', text: '−', 'aria-label': 'fewer roses', disabled: f.count <= 1, onclick: () => step(-1) }),
+        h('output', { text: String(f.count) }),
+        h('button', { type: 'button', text: '+', 'aria-label': 'more roses', disabled: f.count >= MAX_LETTER_ROSES, onclick: () => step(1) }),
       ]),
     ]),
     h('label', { class: 's-check', style: 'margin-top:12px' }, [petals, 'falling petals']),
@@ -694,7 +727,7 @@ function stopTune() {
 // ---------- little pictures in the list ----------
 const thumbs = new Map(), thumbQueue = [];
 let thumbBusy = false;
-const thumbKey = (b) => JSON.stringify([b.look, b.flowers, b.arrangement, b.wrap, b.ribbon, b.background, b.greens, b.words, b.petals, b.legacy?.seed || '', b.id.startsWith('day-') ? b.id : '']);
+const thumbKey = (b) => JSON.stringify([b.look, b.flowers, b.arrangement, b.wrap, b.ribbon, b.background, b.greens, b.words, b.tag, b.line, b.petals, b.legacy?.seed || '', b.id.startsWith('day-') ? b.id : '']);
 
 function queueThumb(img) {
   const b = byId(img.dataset.id);
@@ -810,7 +843,7 @@ function openNew() {
   for (const p of PRESETS) {
     const { name, blurb, ...spec } = p;
     const b = newBouquet(spec);
-    grid.append(make(name, blurb || `${LOOKS[b.look].label.toLowerCase()} · ${describe(b, { colours: false })}`, () => withMessage(newBouquet(spec)), b.flowers.map((f) => colourOf(f.kind, f.colour).mid), spec.arrangement === 'words' ? 'glow' : ''));
+    grid.append(make(name, blurb || `${LOOKS[b.look].label.toLowerCase()} · ${describe(b, { colours: false })}`, () => withMessage(newBouquet(spec)), b.flowers.map((f) => colourOf(f.kind, f.colour).mid), spec.arrangement === 'words' || spec.arrangement === 'letters' ? 'glow' : ''));
   }
   $('newDlg').showModal();
 }

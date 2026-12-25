@@ -35,6 +35,11 @@ export const LOOK3D = {
     ink: false, mode: 0, bloom: 0.62, bloomRadius: 0.38, bloomThreshold: 0.22, env: 0, tone: THREE.NeutralToneMapping, exposure: 1.0, vignette: 0.7, grain: 0.03, sat: 1.08,
     lights: { hemi: ['#ffffff', '#000000', 0], key: ['#ffffff', 0], rim: ['#ffffff', 0], fill: ['#ffffff', 0] },
   },
+  // a bouquet of letters (letters.js): it lights itself; only its brightest letters glow
+  letters: {
+    ink: false, mode: 0, bloom: 0.4, bloomRadius: 0.35, bloomThreshold: 0.5, env: 0, tone: THREE.NeutralToneMapping, exposure: 1.05, vignette: 0.75, grain: 0.03, sat: 1.14,
+    lights: { hemi: ['#ffffff', '#000000', 0], key: ['#ffffff', 0], rim: ['#ffffff', 0], fill: ['#ffffff', 0] },
+  },
 };
 
 export function srgbVec(hex) {
