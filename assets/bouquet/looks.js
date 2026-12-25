@@ -30,6 +30,11 @@ export const LOOK3D = {
     ink: false, mode: 0, bloom: 0.26, bloomRadius: 0.5, bloomThreshold: 0.85, env: 0.7, tone: THREE.NeutralToneMapping, exposure: 1.0, vignette: 0.75, grain: 0.02, sat: 1.1,
     lights: { hemi: ['#cfd8ff', '#140a20', 0.4], key: ['#ffffff', 1.5], rim: ['#b4c8ff', 2.3], fill: ['#ffd6f0', 0.5] },
   },
+  // "written in light" (words.js): specks of light on black, no lamps at all
+  glow: {
+    ink: false, mode: 0, bloom: 0.62, bloomRadius: 0.38, bloomThreshold: 0.22, env: 0, tone: THREE.NeutralToneMapping, exposure: 1.0, vignette: 0.7, grain: 0.03, sat: 1.08,
+    lights: { hemi: ['#ffffff', '#000000', 0], key: ['#ffffff', 0], rim: ['#ffffff', 0], fill: ['#ffffff', 0] },
+  },
 };
 
 export function srgbVec(hex) {
@@ -188,6 +193,7 @@ export const BG_COLOURS = {
   rain: ['#0f161f', '#2a3848', '#ffc98a'],
   garden: ['#eef6dc', '#5f8a4e', '#fff6d6'],
   paper: ['#f7f0e3', '#e6dbc6', '#e7a3b4'],
+  void: ['#040106', '#0b0309', '#ff5f8a'],
 };
 
 const BG_VERT = /* glsl */ `
@@ -225,6 +231,19 @@ float fbm(vec2 p) {
 `;
 
 const BG_FRAG = {
+  // almost black, for "written in light": a faint glow of the words' colour in
+  // the middle and a slow haze, so the dark has depth
+  void: /* glsl */ `
+void main() {
+  float asp = uRes.x / uRes.y;
+  vec2 p = vec2((vUv.x - 0.5) * asp, vUv.y - 0.5);
+  vec3 col = mix(uB, uA, smoothstep(0.0, 1.0, vUv.y));
+  float r = length(p * vec2(0.75, 1.15));
+  col += uT * 0.026 * exp(-r * r * 3.2);
+  float n = fbm(p * 1.7 + vec2(uTime * 0.012 + uYaw * 0.08, uTime * 0.006));
+  col += uT * 0.01 * smoothstep(0.42, 0.95, n);
+  gl_FragColor = vec4(col, 1.0);
+}`,
   // deep warm studio dark with slow out-of-focus lights
   studio: /* glsl */ `
 void main() {

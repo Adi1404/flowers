@@ -30,6 +30,7 @@ const SEEN = `garden.seen${sfx}`;
 const AUTHOR = 'garden.author';
 const MUTE = 'garden.mute';
 const HINTED = 'garden.hinted';
+const HINTED_WORDS = 'garden.hinted.words';
 const PREVIEW = 'garden.preview';
 
 const store = {
@@ -419,7 +420,8 @@ async function openGift(b, { envelope = false } = {}) {
   state.mode = mode;
   // a 3D look that can't run on this phone is drawn in silk instead
   const flatB = LOOKS[b.look]?.flat ? b : { ...b, look: 'silk' };
-  document.body.dataset.look = mode === '3d' ? b.look : flatB.look;
+  const words = b.arrangement === 'words';
+  document.body.dataset.look = mode === '3d' ? (words ? 'glow' : b.look) : flatB.look;
 
   fillCard(b, n);
   cardShown = false;
@@ -448,6 +450,7 @@ async function openGift(b, { envelope = false } = {}) {
   else markSeen(b.id);
 
   if (mode === '3d') {
+    S.her = data.her || '';
     await S.show(b, { play: true, hold: envelope });
   } else {
     const plan = plan2d(flatB, n);
@@ -498,9 +501,12 @@ function showCard() {
   $('card').classList.add('on');
   $('bar').classList.add('on');
   revealNote();
-  if (state.mode === '3d' && !store.get(HINTED)) {
-    store.set(HINTED, '1');
+  // how to play with it, once (written words have their own: touch the light)
+  const words = state.gift.arrangement === 'words', key = words ? HINTED_WORDS : HINTED;
+  if (state.mode === '3d' && !store.get(key)) {
+    store.set(key, '1');
     const h = $('hint');
+    h.textContent = words ? 'touch the light · drag to look around' : 'drag to turn it · pinch to come closer';
     h.hidden = false;
     setTimeout(() => { h.hidden = true; }, 5200);
   }
@@ -906,7 +912,7 @@ function showGallery() {
     cap.innerHTML = '<span class="d"></span><span class="f"></span><span class="l"></span>';
     cap.querySelector('.d').textContent = shortWhen(whenOf(b));
     cap.querySelector('.f').textContent = titleOf(b);
-    cap.querySelector('.l').textContent = `${LOOKS[b.look].label} · ${ARRANGEMENTS[b.arrangement].label}`.toLowerCase();
+    cap.querySelector('.l').textContent = (b.arrangement === 'words' ? ARRANGEMENTS.words.label : `${LOOKS[b.look].label} · ${ARRANGEMENTS[b.arrangement].label}`).toLowerCase();
     btn.append(img, cap);
     if (!seen.has(b.id)) {
       const tag = document.createElement('span');
@@ -933,7 +939,7 @@ function leaveGallery() {
   thumbQueue.length = 0;
 }
 
-const thumbKey = (b) => JSON.stringify([b.id, b.look, b.flowers, b.arrangement, b.wrap, b.ribbon, b.background, b.greens]);
+const thumbKey = (b) => JSON.stringify([b.id, b.look, b.flowers, b.arrangement, b.wrap, b.ribbon, b.background, b.greens, b.words, b.petals]);
 
 function queueThumb(img) {
   thumbQueue.push(img);
@@ -972,7 +978,12 @@ async function renderThumb(img) {
   let url = thumbCache.get(key);
   if (!url && is3d(b.look)) {
     const S = await getThumbStage();
-    if (S) url = S.picture(b, 360, 450);
+    if (S) {
+      S.her = state.data.her || '';
+      await S.prepare(b);
+      if (!img.isConnected) return;
+      url = S.picture(b, 360, 450);
+    }
   }
   if (!url) {
     const cv = document.createElement('canvas');

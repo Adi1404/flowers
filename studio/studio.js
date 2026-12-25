@@ -6,7 +6,7 @@ import { unlock, openVault, reseal, makeLocks, toB64, fromB64, normalizeAnswer }
 import {
   FLOWERS, FLOWER_ORDER, MAX_ROWS, MAX_FLOWERS, LOOKS, LOOK_ORDER, is3d, ARRANGEMENTS, ARRANGEMENT_ORDER, WRAPS, WRAP_ORDER,
   RIBBONS, RIBBON_ORDER, BACKGROUNDS, BACKGROUND_ORDER, GREENS, GREEN_AMOUNTS, TUNES, colourOf, maxOf, newId, localIso, isLocalIso,
-  defaultGreens, newBouquet, normalize, describe, mainFlower, PRESETS, surprise,
+  defaultGreens, newBouquet, normalize, describe, mainFlower, PRESETS, surprise, MAX_WORD_ROSES, DEFAULT_WORDS,
 } from '../assets/bouquet/catalog.js';
 import { upgrade, whenOf, titleOf, meaningOf, fill, signOf, plan2d, whenText, numberOf } from '../assets/js/gifts.js';
 import { MOODS, MOOD_ORDER, mergeLibrary, notesToLibrary, isSame } from '../assets/js/library.js';
@@ -248,7 +248,7 @@ function itemFor(b) {
     img,
     h('b', { text: titleOf(b) }),
     h('span', { class: 'when', text: st.text }),
-    h('span', { class: 'tags' }, [h('i', { class: 'tag', text: LOOKS[b.look].label.toLowerCase() }), ...st.tags.map(([c, t]) => h('i', { class: `tag ${c}`, text: t }))]),
+    h('span', { class: 'tags' }, [h('i', { class: 'tag', text: b.arrangement === 'words' ? 'in light' : LOOKS[b.look].label.toLowerCase() }), ...st.tags.map(([c, t]) => h('i', { class: `tag ${c}`, text: t }))]),
   ]);
 }
 
@@ -292,7 +292,7 @@ function addBouquet(b) {
 
 // ---------- making one ----------
 // what decides the picture (the message and the date don't)
-const visualKey = (b) => JSON.stringify([b.look, b.flowers, b.greens, b.arrangement, b.wrap, b.ribbon, b.background, b.petals]);
+const visualKey = (b) => JSON.stringify([b.look, b.flowers, b.greens, b.arrangement, b.wrap, b.ribbon, b.background, b.petals, b.words]);
 // what the first version's exact flower (legacy) stands for
 const legacyKey = (b) => JSON.stringify([b.flowers, b.arrangement, b.wrap, b.ribbon]);
 
@@ -335,7 +335,9 @@ function renderEditor() {
   $('bqEdit').hidden = !b;
   if (!b) return;
   const flat = !is3d(b.look);
-  form.append(
+  // words written in light have their own few choices: no look, wrap or room
+  if (b.arrangement === 'words') form.append(secWords(b), secArrangement(b), secCard(b), secMusic(b), secWhen(b), secActions(b));
+  else form.append(
     secLook(b, flat),
     secFlowers(b, flat),
     secArrangement(b),
@@ -411,11 +413,41 @@ function secFlowers(b, flat) {
 
 function secArrangement(b) {
   return sec('Arrangement', tiles(ARRANGEMENT_ORDER.map((k) => [k, ARRANGEMENTS[k].label]), b.arrangement, (k) => edit((x) => {
-    const wasSingle = x.arrangement === 'single';
+    const wasSingle = x.arrangement === 'single', wasWords = x.arrangement === 'words';
     x.arrangement = k;
     x.greens = defaultGreens(k);
-    if (wasSingle && k !== 'single' && x.flowers.length === 1) x.flowers[0].count = FLOWERS[x.flowers[0].kind].count;
+    if (k === 'words') {
+      // seven roses of light, in the colour of the roses it had (or deep red)
+      const rose = x.flowers.find((f) => f.kind === 'rose');
+      x.flowers = [{ kind: 'rose', colour: rose ? rose.colour : 'deep red', count: 7 }];
+    } else if ((wasSingle || wasWords) && x.flowers.length === 1) x.flowers[0].count = FLOWERS[x.flowers[0].kind].count;
   })));
+}
+
+// Written in light: the words, the colour of the light, how many roses
+function secWords(b) {
+  const f = b.flowers[0];
+  const text = h('input', { maxlength: 40, value: b.words || '', placeholder: DEFAULT_WORDS, 'aria-label': 'the words' });
+  text.addEventListener('input', () => edit((x) => { x.words = text.value; }, { form: false }));
+  const step = (d) => edit((x) => { x.flowers[0].count = Math.max(1, Math.min(MAX_WORD_ROSES, x.flowers[0].count + d)); });
+  const petals = h('input', { type: 'checkbox' });
+  petals.checked = b.petals;
+  petals.addEventListener('change', () => edit((x) => { x.petals = petals.checked; }, { form: false }));
+  return sec('Written in light', [
+    h('label', { style: 'margin-top:0' }, ['The words', text]),
+    h('p', { class: 's-help', text: 'Up to 40 letters. They are written in light while she watches, then a heart beats and the roses open. {her} puts her name in.' }),
+    h('p', { class: 's-help', style: 'margin-top:14px', text: 'the colour of the light' }),
+    h('div', { class: 'swatches' }, FLOWERS.rose.colours.map((c) => swatch([c.mid], c.name, c.name === f.colour, () => edit((x) => { x.flowers[0].colour = c.name; })))),
+    h('div', { class: 's-row', style: 'margin-top:12px' }, [
+      h('span', { class: 's-help', style: 'margin:0', text: 'roses round the words' }),
+      h('div', { class: 'fl-count' }, [
+        h('button', { type: 'button', text: '−', 'aria-label': 'fewer roses', disabled: f.count <= 1, onclick: () => step(-1) }),
+        h('output', { text: String(f.count) }),
+        h('button', { type: 'button', text: '+', 'aria-label': 'more roses', disabled: f.count >= MAX_WORD_ROSES, onclick: () => step(1) }),
+      ]),
+    ]),
+    h('label', { class: 's-check', style: 'margin-top:12px' }, [petals, 'falling petals']),
+  ]);
 }
 
 function secWrap(b) {
@@ -613,6 +645,7 @@ async function showPreview(play = false) {
     $('bqFlat').hidden = true;
     $('bqGl').hidden = false;
     const az = !play && st.touched && st.controls ? st.controls.getAzimuthalAngle() : null;
+    st.her = S.data.her || '';
     await st.show(b, { play });
     if (token !== P.token) return;
     if (az != null) {
@@ -661,7 +694,7 @@ function stopTune() {
 // ---------- little pictures in the list ----------
 const thumbs = new Map(), thumbQueue = [];
 let thumbBusy = false;
-const thumbKey = (b) => JSON.stringify([b.look, b.flowers, b.arrangement, b.wrap, b.ribbon, b.background, b.greens, b.legacy?.seed || '', b.id.startsWith('day-') ? b.id : '']);
+const thumbKey = (b) => JSON.stringify([b.look, b.flowers, b.arrangement, b.wrap, b.ribbon, b.background, b.greens, b.words, b.petals, b.legacy?.seed || '', b.id.startsWith('day-') ? b.id : '']);
 
 function queueThumb(img) {
   const b = byId(img.dataset.id);
@@ -699,6 +732,8 @@ async function renderThumb(img) {
     const m = await load3d();
     if (m) {
       P.thumb ||= new m.Stage3D(document.createElement('canvas'), { interactive: false, still: true, tier: 1 });
+      P.thumb.her = S.data.her || '';
+      await P.thumb.prepare(b);
       url = P.thumb.picture(b, 208, 260);
     }
   }
@@ -773,9 +808,9 @@ function openNew() {
     make('Start plain', 'a dozen red roses, then change anything', () => withMessage(newBouquet()), [], 'special'),
   );
   for (const p of PRESETS) {
-    const { name, ...spec } = p;
+    const { name, blurb, ...spec } = p;
     const b = newBouquet(spec);
-    grid.append(make(name, `${LOOKS[b.look].label.toLowerCase()} · ${describe(b, { colours: false })}`, () => withMessage(newBouquet(spec)), b.flowers.map((f) => colourOf(f.kind, f.colour).mid)));
+    grid.append(make(name, blurb || `${LOOKS[b.look].label.toLowerCase()} · ${describe(b, { colours: false })}`, () => withMessage(newBouquet(spec)), b.flowers.map((f) => colourOf(f.kind, f.colour).mid), spec.arrangement === 'words' ? 'glow' : ''));
   }
   $('newDlg').showModal();
 }

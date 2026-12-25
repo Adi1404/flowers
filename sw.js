@@ -4,9 +4,9 @@
 // only for when there is no signal). three.js and the fonts never change:
 // cached copy first.
 
-const CACHE = 'garden-v2';
-// app.js?v=…: the same name as in index.html (browsers keep scripts for hours)
-const CORE = ['./', 'index.html', 'assets/css/app.css', 'assets/js/app.js?v=3', 'manifest.webmanifest', 'assets/icons/icon-192.png'];
+const CACHE = 'garden-v3';
+// app.js?v=…, app.css?v=…: the same names as in index.html (browsers keep scripts for hours)
+const CORE = ['./', 'index.html', 'assets/css/app.css?v=4', 'assets/js/app.js?v=4', 'manifest.webmanifest', 'assets/icons/icon-192.png'];
 const SLOW = 6000; // after this long, a cached copy beats a slow network
 
 self.addEventListener('install', e => {

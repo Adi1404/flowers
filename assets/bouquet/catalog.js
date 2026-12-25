@@ -59,6 +59,8 @@ export const FLOWERS = {
 export const FLOWER_ORDER = Object.keys(FLOWERS);
 export const MAX_ROWS = 6; // kinds of flower in one bouquet
 export const MAX_FLOWERS = 36; // all heads together
+export const MAX_WORD_ROSES = 12; // roses round written words
+export const DEFAULT_WORDS = 'I love you';
 export const MAX_PER_KIND = { s: 24, m: 24, l: 12 };
 
 export const LOOKS = {
@@ -81,6 +83,8 @@ export const ARRANGEMENTS = {
   basket: { label: 'Basket', two: 'loose' },
   box: { label: 'Heart box', two: 'wrapped' },
   single: { label: 'Single stem', two: 'single' },
+  // not a bouquet: words written in light, with roses of light (words.js)
+  words: { label: 'Written in light', two: 'single' },
 };
 export const ARRANGEMENT_ORDER = Object.keys(ARRANGEMENTS);
 
@@ -188,6 +192,12 @@ export function normalize(b = {}) {
     .map((f) => ({ kind: f.kind, colour: colourOf(f.kind, f.colour).name, count: clampInt(f.count, 1, maxOf(f.kind), FLOWERS[f.kind].count) }));
   if (!flowers.length) flowers = [{ kind: 'rose', colour: 'deep red', count: 12 }];
   if (arrangement === 'single') flowers = [{ ...flowers[0], count: 1 }];
+  const written = arrangement === 'words';
+  if (written) {
+    // the light draws roses: one colour of rose, up to twelve
+    const f = flowers.find((x) => x.kind === 'rose');
+    flowers = [{ kind: 'rose', colour: f ? f.colour : 'deep red', count: Math.min(MAX_WORD_ROSES, f ? f.count : 7) }];
+  }
   let total = flowers.reduce((s, f) => s + f.count, 0);
   while (total > MAX_FLOWERS) {
     const big = flowers.reduce((m, f) => (f.count > m.count ? f : m), flowers[0]);
@@ -200,7 +210,7 @@ export function normalize(b = {}) {
     id: typeof b.id === 'string' && /^[\w-]{3,40}$/.test(b.id) ? b.id : newId(),
     created: isLocalIso(b.created) ? b.created : localIso(),
     openAt: isLocalIso(b.openAt) ? b.openAt : '',
-    look: LOOKS[b.look] ? b.look : 'real',
+    look: LOOKS[b.look] && !(written && !is3d(b.look)) ? b.look : 'real',
     flowers,
     greens: { euc: !!g.euc, salal: !!g.salal, fern: !!g.fern, filler: !!g.filler, amount: [0.5, 1, 1.5].includes(+g.amount) ? +g.amount : 1 },
     arrangement,
@@ -214,6 +224,7 @@ export function normalize(b = {}) {
     message: { text: String(msg.text || '').slice(0, 2000), lang: msg.lang === 'hi' ? 'hi' : 'en' },
     sign: typeof b.sign === 'string' ? b.sign.slice(0, 60) : '',
   };
+  if (written) out.words = typeof b.words === 'string' ? b.words.replace(/\s+/g, ' ').replace(/^ /, '').slice(0, 40) : DEFAULT_WORDS;
   if (b.tease === false) out.tease = false; // sealed, and kept secret until it opens
   if (b.legacy && typeof b.legacy === 'object' && typeof b.legacy.species === 'string') out.legacy = { ...b.legacy };
   if (b.seen) out.seen = true;
@@ -229,6 +240,7 @@ export function describe(b, { colours = true } = {}) {
     return `${words(f.count)} ${col}${f.count === 1 ? F.label : F.plural}`;
   });
   if (b.arrangement === 'single') return `one ${colours ? b.flowers[0].colour + ' ' : ''}${FLOWERS[b.flowers[0].kind].label}`;
+  if (b.arrangement === 'words') return `written in light, with ${parts[0]}`;
   if (parts.length === 1) return parts[0];
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
@@ -237,6 +249,7 @@ export const mainFlower = (b) => b.flowers.reduce((m, f) => (f.count * (FLOWERS[
 
 // ---------- ready-made bouquets, and "surprise me" ----------
 export const PRESETS = [
+  { name: 'I love you, in light', blurb: 'glowing words, a heart and roses of light', look: 'real', arrangement: 'words', words: DEFAULT_WORDS, flowers: [{ kind: 'rose', colour: 'deep red', count: 7 }] },
   { name: 'A dozen red roses', look: 'real', flowers: [{ kind: 'rose', colour: 'deep red', count: 12 }], wrap: 'black', ribbon: 'red' },
   { name: 'Blush and ivory', look: 'real', flowers: [{ kind: 'peony', colour: 'pink', count: 3 }, { kind: 'rose', colour: 'ivory', count: 6 }, { kind: 'rose', colour: 'blush', count: 4 }], wrap: 'pastel', ribbon: 'ivory' },
   { name: 'Sunshine', look: 'cartoon', flowers: [{ kind: 'sunflower', colour: 'sunshine', count: 4 }, { kind: 'daisy', colour: 'white', count: 8 }], wrap: 'kraft', ribbon: 'twine' },

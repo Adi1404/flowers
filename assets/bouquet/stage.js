@@ -11,6 +11,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { clamp, lerp, easeInOutCubic } from './geo.js';
 import { buildBouquet, buildFall } from './bouquet.js';
+import { buildWords, loadWordsFont, wordsOf } from './words.js';
 import { LOOK3D, MaterialBank, makeBackground, FinalShader, srgbVec } from './looks.js';
 import { FLOWERS, backgroundOf, colourOf, mainFlower, is3d } from './catalog.js';
 
@@ -23,8 +24,12 @@ const TIERS = [
 export const CARD_AT = 6.6; // when the message card comes in
 export const DONE_AT = 9; // everything has opened by now
 const ROTATE_AT = 8;
+// a bouquet's timeline and camera move; "written in light" brings its own
+const TIMES = { card: CARD_AT, done: DONE_AT, rotate: ROTATE_AT };
+const INTRO = { az: -0.65, el: -0.13, d: 1.16, len: 4.6 };
 const FOV = 32;
 const NO_MARGIN = { top: 0.05, bottom: 0.05, left: 0.04, right: 0.04 };
+const isWords = (spec) => spec?.arrangement === 'words';
 
 export function canDo3D() {
   try {
@@ -56,6 +61,9 @@ export class Stage3D {
     this.lastTouch = -1e9;
     this.running = false;
     this.spec = null;
+    this.her = ''; // her name, for {her} in written words
+    this.drag = null; // the finger or mouse button that is down
+    this.swayT = 0;
 
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, stencil: false, powerPreference: 'high-performance' }));
     r.outputColorSpace = THREE.SRGBColorSpace;
@@ -105,11 +113,36 @@ export class Stage3D {
       c.maxPolarAngle = 1.95;
       c.autoRotateSpeed = 1.2;
       c.addEventListener('start', () => {
-        this.touched = true;
+        // a drag (or the wheel) takes the camera over; a tap alone does not
+        if (!this.drag) this.touched = true;
         this.lastTouch = performance.now();
         this.opts.onTouch?.();
       });
       c.addEventListener('end', () => (this.lastTouch = performance.now()));
+      const ndc = (e) => {
+        const r = canvas.getBoundingClientRect();
+        return { x: ((e.clientX - r.left) / Math.max(1, r.width)) * 2 - 1, y: -((e.clientY - r.top) / Math.max(1, r.height)) * 2 + 1 };
+      };
+      this.onDown = (e) => { this.drag = { x: e.clientX, y: e.clientY, moved: false }; };
+      this.onMove = (e) => {
+        const d = this.drag;
+        if (d && !d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) {
+          d.moved = true;
+          this.touched = true;
+        }
+        this.bouquet?.hover?.(ndc(e), this.camera, this.time);
+      };
+      this.onUp = (e) => {
+        const d = this.drag;
+        this.drag = null;
+        if (d && !d.moved) this.bouquet?.tap?.(ndc(e), this.camera, this.time);
+      };
+      this.onLeave = () => this.bouquet?.hover?.(null);
+      canvas.addEventListener('pointerdown', this.onDown);
+      canvas.addEventListener('pointermove', this.onMove);
+      canvas.addEventListener('pointerup', this.onUp);
+      canvas.addEventListener('pointercancel', this.onLeave);
+      canvas.addEventListener('pointerleave', this.onLeave);
     }
 
     this.meter = { t0: 0, n: 0 };
@@ -221,28 +254,38 @@ export class Stage3D {
     this.setPasses();
   }
 
+  // the timeline of what is on the stage (seconds)
+  get times() {
+    return this.bouquet?.times || TIMES;
+  }
+
   // Build the bouquet for a spec. With play false it shows the finished bouquet;
   // with hold it gets ready and draws the first moment, then waits for start().
   async show(spec, { play = true, hold = false } = {}) {
     this.spec = spec;
-    const look = is3d(spec.look) ? spec.look : 'real';
+    const words = isWords(spec);
+    if (words) {
+      await loadWordsFont(wordsOf(spec, this.her));
+      if (this.spec !== spec) return; // a newer one came in meanwhile
+    }
+    const look = words ? 'glow' : is3d(spec.look) ? spec.look : 'real';
     this.disposeBouquet();
     const detail = this.tier >= 3 ? 1 : 2;
-    this.bouquet = buildBouquet(spec, { detail });
+    this.bouquet = words ? this.buildWords(spec) : buildBouquet(spec, { detail });
     this.scene.add(this.bouquet.root);
-    if (spec.petals !== false) {
+    if (!words && spec.petals !== false) {
       this.fall = buildFall({ count: this.reduced ? 10 : this.coarse ? 24 : 34, seed: 5 });
       this.scene.add(this.fall.mesh);
     }
     this.setLook(look);
     this.applyMaterials();
-    const main = mainFlower(spec);
-    this.bg.set(backgroundOf(spec), colourOf(main.kind, main.colour).mid);
+    this.setBackground(spec);
+    this.limitControls();
     this.elev = this.bouquet.elevation;
     this.measure();
-    // the first frame past CARD_AT calls onCard; starting there, the card is in at once
-    this.T = play && !this.reduced ? 0 : DONE_AT;
-    this.cardShown = this.T >= CARD_AT;
+    // the first frame past the card's time calls onCard; starting there, the card is in at once
+    this.T = play && !this.reduced ? 0 : this.times.done;
+    this.cardShown = this.T >= this.times.card;
     this.glide = 1;
     this.from = null;
     this.refit(true);
@@ -268,11 +311,56 @@ export class Stage3D {
     if (this.fall) this.fall.mesh.material = bank.get(look, { role: 'fall', kind: this.bouquet.main.kind, ci: this.bouquet.main.ci }, lite);
   }
 
+  // written words, laid out for the shape of the screen
+  buildWords(spec, aspect = this.w / this.h) {
+    const b = buildWords(spec, { aspect, coarse: this.coarse || this.tier >= 2, her: this.her });
+    b.setTier?.(this.tier);
+    b.aspect = aspect;
+    return b;
+  }
+
+  // The phone turned (or the window changed shape a lot): lay the words out
+  // again for the new shape, carrying on from the same moment.
+  relayout() {
+    clearTimeout(this.relayT);
+    this.relayT = setTimeout(() => {
+      const b = this.bouquet;
+      if (!b?.aspect || !isWords(this.spec) || Math.abs(Math.log(this.w / this.h / b.aspect)) < 0.3) return;
+      this.scene.remove(b.root);
+      b.dispose();
+      this.bouquet = this.buildWords(this.spec);
+      this.scene.add(this.bouquet.root);
+      this.measure();
+      this.glide = 1;
+      this.refit(true);
+      this.pose();
+      if (!this.running) this.draw(0);
+    }, 300);
+  }
+
+  setBackground(spec) {
+    if (isWords(spec)) return this.bg.set('void', this.bouquet.tint);
+    const main = mainFlower(spec);
+    this.bg.set(backgroundOf(spec), colourOf(main.kind, main.colour).mid);
+  }
+
+  // Written words are read from the front: she can look round them, not behind.
+  limitControls() {
+    const c = this.controls;
+    if (!c) return;
+    const front = this.bouquet?.spin === false;
+    c.minAzimuthAngle = front ? -0.9 : -Infinity;
+    c.maxAzimuthAngle = front ? 0.9 : Infinity;
+    c.minPolarAngle = front ? 0.9 : 0.45;
+    c.maxPolarAngle = front ? 2.1 : 1.95;
+    if (front) c.autoRotate = false;
+  }
+
   replay() {
     if (!this.bouquet) return;
-    this.T = this.reduced ? DONE_AT : 0;
+    this.T = this.reduced ? this.times.done : 0;
     this.fall?.reset();
-    this.cardShown = this.T >= CARD_AT;
+    this.cardShown = this.T >= this.times.card;
     this.introCam = !this.reduced && !this.touched;
     if (this.introCam || this.reduced) {
       this.glide = 1;
@@ -333,11 +421,13 @@ export class Stage3D {
     this.cur = m;
     const cam = this.camera, W = this.w, H = this.h, a = W / H, t = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
     const box = this.fit.box, el = this.elev ?? 0.17, tall = this.fit.tall;
-    // it turns, so use the widest side (the tips of side sprigs may leave the screen)
-    const half = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z) * 0.8;
+    // a bouquet turns, so use the widest side (the tips of side sprigs may
+    // leave the screen); written words stay facing her
+    const front = this.bouquet?.spin === false;
+    const half = front ? Math.max(-box.min.x, box.max.x) : Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z) * 0.8;
     const hf = Math.max(0.25, 1 - m.top - m.bottom), wf = Math.max(0.25, 1 - m.left - m.right);
     const old = this.fit.d;
-    this.fit.d = Math.max((tall / (2 * t * hf)) * 1.06, (half / (t * a * wf)) * 1.02);
+    this.fit.d = Math.max((tall / (2 * t * hf)) * 1.06, (half / (t * a * wf)) * (front ? 1.05 : 1.02));
     this.fit.target.copy(this.fit.centre);
     // move the picture so the bouquet sits in the middle of its part of the screen
     cam.aspect = a;
@@ -369,13 +459,27 @@ export class Stage3D {
       this.introCam = false;
       return;
     }
-    if (this.T >= 4.6) this.introCam = false; // land exactly on the front view
-    const e = easeInOutCubic(clamp(this.T / 4.6, 0, 1)), el = this.elev ?? 0.17;
-    this.placeCamera(lerp(-0.65, 0, e), lerp(el - 0.13, el, e), this.fit.d * lerp(1.16, 1, e));
+    const I = this.bouquet?.intro || INTRO;
+    if (this.T >= I.len) this.introCam = false; // land exactly on the front view
+    const e = easeInOutCubic(clamp(this.T / I.len, 0, 1)), el = this.elev ?? 0.17;
+    this.placeCamera(lerp(I.az, 0, e), lerp(el + I.el, el, e), this.fit.d * lerp(I.d, 1, e));
+  }
+
+  // Written words: when she leaves them alone, look slowly from side to side.
+  sway(dt) {
+    const c = this.controls;
+    this.swayT += dt;
+    const off = this._off || (this._off = new THREE.Vector3()), sph = this._sph || (this._sph = new THREE.Spherical());
+    off.copy(this.camera.position).sub(c.target);
+    sph.setFromVector3(off);
+    sph.theta += (0.2 * Math.sin(this.swayT * 0.3) - sph.theta) * Math.min(1, dt * 0.7);
+    off.setFromSpherical(sph);
+    this.camera.position.copy(c.target).add(off);
+    this.camera.lookAt(c.target);
   }
 
   pose() {
-    this.bouquet.update(this.T, this.time);
+    this.bouquet.update(this.T, this.time, this);
     this.fall?.update(this.T, this.time);
   }
 
@@ -418,7 +522,8 @@ export class Stage3D {
     this.time += dt;
     this.introCamera();
     this.pose();
-    if (!this.cardShown && this.T >= CARD_AT) {
+    const at = this.times;
+    if (!this.cardShown && this.T >= at.card) {
       this.from = { ...(this.cur || this.margins()) };
       this.cardShown = true;
       this.glide = 0;
@@ -430,7 +535,11 @@ export class Stage3D {
     }
     const c = this.controls;
     if (c) {
-      c.autoRotate = !this.reduced && this.T > ROTATE_AT && now - this.lastTouch > 7000;
+      const idle = !this.reduced && this.T > at.rotate && now - this.lastTouch > 7000 && !this.drag && !this.introCam;
+      if (this.bouquet?.spin === false) {
+        c.autoRotate = false;
+        if (idle) this.sway(dt);
+      } else c.autoRotate = idle;
       c.update(dt);
     }
     this.draw(dt);
@@ -457,6 +566,7 @@ export class Stage3D {
       this.renderer.setPixelRatio(this.pr());
       this.renderer.setSize(this.w, this.h, false);
       this.buildPost();
+      this.bouquet?.setTier?.(this.tier);
     }
   }
 
@@ -473,6 +583,7 @@ export class Stage3D {
     this.sizeUniforms();
     if (this.bouquet) this.refit();
     if (!this.running && this.bouquet && !this.opts.still) this.draw(0);
+    if (this.bouquet?.aspect && !this.opts.still) this.relayout();
   }
 
   // The finished bouquet as a picture, w x h pixels (a phone wallpaper, a card).
@@ -490,7 +601,17 @@ export class Stage3D {
     this.composer.setSize(w, h);
     this.normalRT.setSize(w, h);
     this.sizeUniforms();
-    this.T = Math.max(this.T, DONE_AT);
+    // written words are laid out for the screen's shape: for a picture of
+    // another shape (a phone wallpaper from a laptop) they are laid out again
+    let kept = null;
+    if (isWords(this.spec) && !this.opts.still && Math.abs(Math.log(w / h / (saved.w / saved.h))) > 0.3) {
+      kept = this.bouquet;
+      this.scene.remove(kept.root);
+      this.bouquet = this.buildWords(this.spec, w / h);
+      this.scene.add(this.bouquet.root);
+      this.measure();
+    }
+    this.T = Math.max(this.T, this.times.done);
     this.pose();
     const dir = this.camera.position.clone().sub(this.fit.target).normalize();
     this.refit(true, margins);
@@ -505,6 +626,13 @@ export class Stage3D {
     }
     if (this.opts.still) return url;
     // put everything back
+    if (kept) {
+      this.scene.remove(this.bouquet.root);
+      this.bouquet.dispose();
+      this.bouquet = kept;
+      this.scene.add(kept.root);
+      this.measure();
+    }
     r.setPixelRatio(saved.dpr);
     this.w = saved.w;
     this.h = saved.h;
@@ -529,19 +657,24 @@ export class Stage3D {
   picture(spec, w, h, opts = {}) {
     this.spec = spec;
     this.disposeBouquet();
-    this.bouquet = buildBouquet(spec, { detail: 1 });
+    const words = isWords(spec);
+    this.bouquet = words ? buildWords(spec, { aspect: w / h, small: true, her: this.her }) : buildBouquet(spec, { detail: 1 });
     this.scene.add(this.bouquet.root);
     this.fall = null;
-    this.setLook(is3d(spec.look) ? spec.look : 'real');
+    this.setLook(words ? 'glow' : is3d(spec.look) ? spec.look : 'real');
     this.applyMaterials();
-    const main = mainFlower(spec);
-    this.bg.set(backgroundOf(spec), colourOf(main.kind, main.colour).mid);
+    this.setBackground(spec);
     this.elev = this.bouquet.elevation;
     this.measure();
-    this.T = DONE_AT;
+    this.T = this.times.done;
     this.time = 2;
     this.pose();
     return this.capture(w, h, { margins: { top: 0.06, bottom: 0.05, left: 0.06, right: 0.06 }, quality: 0.85, front: true, ...opts });
+  }
+
+  // what picture() needs first: written words wait for their handwriting font
+  async prepare(spec) {
+    if (isWords(spec)) await loadWordsFont(wordsOf(spec, this.her));
   }
 
   disposeBouquet() {
@@ -559,8 +692,16 @@ export class Stage3D {
 
   dispose() {
     this.stop();
+    clearTimeout(this.relayT);
     document.removeEventListener('visibilitychange', this.onVis);
     this.canvas.removeEventListener('webglcontextlost', this.onLost);
+    if (this.onDown) {
+      this.canvas.removeEventListener('pointerdown', this.onDown);
+      this.canvas.removeEventListener('pointermove', this.onMove);
+      this.canvas.removeEventListener('pointerup', this.onUp);
+      this.canvas.removeEventListener('pointercancel', this.onLeave);
+      this.canvas.removeEventListener('pointerleave', this.onLeave);
+    }
     this.ro?.disconnect();
     this.controls?.dispose();
     this.disposeBouquet();
